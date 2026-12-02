@@ -287,6 +287,8 @@ fn run_with_cache(format_lines: &[&str], stdin_json: &str, cache_dir: &std::path
         .env("NOW", "0")
         .env("XDG_CACHE_HOME", cache_dir)
         .env_remove("CC_VIM_MODE")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -302,6 +304,45 @@ fn run_with_cache(format_lines: &[&str], stdin_json: &str, cache_dir: &std::path
         .unwrap();
     let out = child.wait_with_output().unwrap();
     String::from_utf8(out.stdout).unwrap()
+}
+
+fn tempfile_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("cc-statusline-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn ctx_1m_session(sid: &str, used: u64) -> String {
+    format!(
+        r#"{{"session_id":"{sid}","context_window":{{"context_window_size":1000000,"current_usage":{{"input_tokens":{used}}}}}}}"#
+    )
+}
+
+#[test]
+fn ctpu_session_grown_past_400k_keeps_400k_window() {
+    // Seen at 360k before, so it is about to compact, not a resumed 1M conversation.
+    let dir = tempfile_dir("grown");
+    run_with_cache(&["%ctpu"], &ctx_1m_session("grown", 360_000), &dir);
+    let out = run_with_cache(&["%ctpu"], &ctx_1m_session("grown", 420_000), &dir);
+    assert_eq!(out, "420k/367k\n");
+}
+
+#[test]
+fn ctpu_session_resumed_past_400k_uses_full_window() {
+    let dir = tempfile_dir("resumed");
+    run_with_cache(&["%ctpu"], &ctx_1m_session("resumed", 783_000), &dir);
+    let out = run_with_cache(&["%ctpu"], &ctx_1m_session("resumed", 790_000), &dir);
+    assert_eq!(out, "790k/967k\n");
+}
+
+#[test]
+fn ctpu_session_after_compaction_back_on_400k_window() {
+    let dir = tempfile_dir("compacted");
+    run_with_cache(&["%ctpu"], &ctx_1m_session("compacted", 783_000), &dir);
+    let out = run_with_cache(&["%ctpu"], &ctx_1m_session("compacted", 40_000), &dir);
+    assert_eq!(out, "40k/367k\n");
 }
 
 #[test]
@@ -342,6 +383,8 @@ fn run_with_cache_at(
         .env("TZ", tz)
         .env("XDG_CACHE_HOME", cache_dir)
         .env_remove("CC_VIM_MODE")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -661,6 +704,8 @@ fn run_color(format_lines: &[&str], stdin_json: &str) -> String {
     cmd.env_remove("NO_COLOR")
         .env("NOW", "0")
         .env_remove("CC_VIM_MODE")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -789,10 +834,10 @@ fn ctx_pct_usable_red_at_100() {
 
 #[test]
 fn ctx_pct_usable_ignores_exceeds_200k_flag() {
-    // exceeds_200k_tokens=true but usable% low → still green, never red.
+    // exceeds_200k_tokens=true but usable% low (150k of 367k ≈ 41%) → still green, never red.
     let out = run_color(
         &["%cpu"],
-        r#"{"context_window":{"context_window_size":1000000,"used_percentage":25.0},"exceeds_200k_tokens":true}"#,
+        r#"{"context_window":{"context_window_size":1000000,"used_percentage":15.0},"exceeds_200k_tokens":true}"#,
     );
     assert!(
         out.contains("\x1b[32m") && !out.contains("\x1b[31m"),
@@ -844,13 +889,14 @@ fn ctpu_past_400k_on_default_falls_back_to_full_window() {
 }
 
 #[test]
-fn ctpu_at_400k_on_default_keeps_400k_window() {
+fn ctpu_at_367k_on_default_keeps_400k_window() {
+    // At the compact point itself it is about to compact, not resumed past it.
     let out = run(
         &["%ctpu"],
         0,
-        r#"{"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":400000}}}"#,
+        r#"{"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":367000}}}"#,
     );
-    assert_eq!(out, "400k/367k\n");
+    assert_eq!(out, "367k/367k\n");
 }
 
 #[test]

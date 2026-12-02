@@ -33,8 +33,7 @@ pub fn context_bar_usable_smart(
     let percent = used_percent_usable(context_window, compact_window)?;
     let threshold = if exceeds {
         let size = context_window.context_window_size?;
-        let used = tokens_used(context_window).unwrap_or(0);
-        let ratio = usable_ratio(size, used, compact_window);
+        let ratio = usable_ratio(size, compact_window);
         threshold_percent(context_window)
             .map(|t| (t / ratio).min(100.0))
             .unwrap_or(100.0)
@@ -116,30 +115,31 @@ pub fn context_bar(context_window: &ContextWindow) -> Option<String> {
 // reserve inside it.
 const USABLE_RESERVE_TOKENS: u64 = 33_000;
 
-// Since Claude Code 2.1.334 the auto setting compacts most 1M models at ~400k.
-// A conversation already past that (resumed past 400k, or a system prompt over
-// ~180k) keeps the full window until it compacts.
+// Since Claude Code 2.1.334 the auto setting compacts most 1M models at ~400k. A
+// conversation resumed when already past that keeps the full window until it
+// compacts; it shows up as a segment never seen at or below the 400k usable point.
+// A system prompt over ~180k also keeps 1M but isn't detectable from the input.
 const LARGE_WINDOW_TOKENS: u64 = 1_000_000;
 const LARGE_WINDOW_DEFAULT_COMPACT: u64 = 400_000;
 
-pub fn usable_max(size: u64, used: u64, compact_window: Option<u64>) -> u64 {
-    let default = if size >= LARGE_WINDOW_TOKENS && used <= LARGE_WINDOW_DEFAULT_COMPACT {
-        LARGE_WINDOW_DEFAULT_COMPACT
-    } else {
-        size
-    };
-    let window = compact_window.unwrap_or(default).min(size);
-    if window <= USABLE_RESERVE_TOKENS {
-        return window;
-    }
-    window - USABLE_RESERVE_TOKENS
+/// The auto-compact window when none is configured; `None` means the full window.
+/// `segment_low` is the lowest usage seen since the conversation last compacted.
+pub fn default_compact_window(size: u64, segment_low: u64) -> Option<u64> {
+    let resumed_past = segment_low > usable_max(size, Some(LARGE_WINDOW_DEFAULT_COMPACT));
+    (size >= LARGE_WINDOW_TOKENS && !resumed_past).then_some(LARGE_WINDOW_DEFAULT_COMPACT)
 }
 
-pub fn usable_ratio(size: u64, used: u64, compact_window: Option<u64>) -> f64 {
+/// Usable tokens before auto-compact; `compact_window` of `None` means the full window.
+pub fn usable_max(size: u64, compact_window: Option<u64>) -> u64 {
+    let window = compact_window.map_or(size, |w| w.min(size));
+    window.saturating_sub(USABLE_RESERVE_TOKENS).max(1)
+}
+
+pub fn usable_ratio(size: u64, compact_window: Option<u64>) -> f64 {
     if size == 0 {
         return 1.0;
     }
-    usable_max(size, used, compact_window) as f64 / size as f64
+    usable_max(size, compact_window) as f64 / size as f64
 }
 
 pub fn used_percent_usable(
@@ -148,8 +148,7 @@ pub fn used_percent_usable(
 ) -> Option<f64> {
     let percent = used_percent_or_zero(context_window)?;
     let size = context_window.context_window_size?;
-    let used = tokens_used(context_window).unwrap_or(0);
-    Some(percent / usable_ratio(size, used, compact_window))
+    Some(percent / usable_ratio(size, compact_window))
 }
 
 pub fn context_bar_usable(
@@ -165,8 +164,7 @@ pub fn tokens_usable_max(
     compact_window: Option<u64>,
 ) -> Option<u64> {
     let size = context_window.context_window_size?;
-    let used = tokens_used(context_window).unwrap_or(0);
-    Some(usable_max(size, used, compact_window))
+    Some(usable_max(size, compact_window))
 }
 
 pub fn tokens_pair_usable(

@@ -21,8 +21,21 @@ pub struct Context {
     compact_window: Option<u64>,
 }
 
+/// Claude Code's auto-compact window on its default setting, judged from how low
+/// this conversation's usage has been since it last compacted.
+fn default_compact_window(input: &Input) -> Option<u64> {
+    let cw = input.context_window.as_ref()?;
+    let size = cw.context_window_size?;
+    let low = input
+        .session_id
+        .as_deref()
+        .and_then(state::read_segment_low)
+        .or_else(|| context::tokens_used(cw))?;
+    context::default_compact_window(size, low)
+}
+
 impl Context {
-    pub fn new(input: Input, now: i64, compact_window: Option<u64>) -> Self {
+    pub fn new(input: Input, now: i64, compact_override: Option<u64>) -> Self {
         let home = std::env::var("HOME").ok();
         let (rl5_raw, rl7_raw) = match &input.rate_limits {
             Some(rl) => (rl.five_hour.as_ref(), rl.seven_day.as_ref()),
@@ -46,6 +59,7 @@ impl Context {
             Some(p) if p.exists() => (git::branch(p), git::diff_counts(p)),
             _ => (None, None),
         };
+        let compact_window = compact_override.or_else(|| default_compact_window(&input));
         Context {
             input,
             now,

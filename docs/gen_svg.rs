@@ -83,6 +83,8 @@ fn run_binary(scenario: &Scenario) -> String {
     cmd.env("NOW", scenario.now.to_string())
         .env_remove("NO_COLOR")
         .env_remove("CC_VIM_MODE")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

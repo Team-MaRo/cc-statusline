@@ -69,8 +69,9 @@ FLAGS
                  tokens (%cuu %cpu %cubu %ctpu). Match your /autocompact
                  setting, e.g. 400k or 1M; clamped to the context window.
                  Default: 400k on 1M windows (Claude Code's auto
-                 setting since 2.1.334) while usage is at most 400k,
-                 else the full window.
+                 setting since 2.1.334) unless the conversation was
+                 resumed past it, else the full window. Below 100k is
+                 ignored.
                  (also: CC_STATUSLINE_COMPACT_WINDOW, then Claude Code's own
                  CLAUDE_CODE_AUTO_COMPACT_WINDOW env)
   --debug        dump stdin JSON to stderr before rendering
@@ -276,7 +277,8 @@ fn main() {
             .ok()
             .and_then(|s| s.parse().ok())
     });
-    state::record(&input, now, prune);
+    let compact_window = compact_window::resolve(args.compact_window);
+    state::record(&input, now, prune, compact_window);
 
     if args.passthrough {
         use std::io::Write;
@@ -284,7 +286,7 @@ fn main() {
         return;
     }
 
-    let context = tokens::Context::new(input, now, compact_window::resolve(args.compact_window));
+    let context = tokens::Context::new(input, now, compact_window);
 
     let raw_lines: Vec<String> = if args.lines.is_empty() {
         DEFAULT_LINES.iter().map(|s| s.to_string()).collect()

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::compact_window;
-use crate::context::usable_max;
+use crate::context::{default_compact_window, usable_max};
 use crate::rate::{rate_metrics, FIVE_HOUR_WINDOW_MIN, SEVEN_DAY_WINDOW_MIN};
 use crate::state::{self, AllSessions, RateLimitsSnapshot, SessionEntry};
 
@@ -188,7 +188,11 @@ fn context_usage_payload(sid: &str, entry: &SessionEntry, compact_window: Option
     };
     let (usable_percent, remaining_usable_tokens) = match size {
         Some(s) if s > 0 => {
-            let usable_max = usable_max(s, current_peak, compact_window);
+            let window = entry
+                .compact_window
+                .or(compact_window)
+                .or_else(|| default_compact_window(s, entry.segment_low.unwrap_or(current_peak)));
+            let usable_max = usable_max(s, window);
             let usable_pct = (current_peak as f64) / (usable_max as f64) * 100.0;
             let remaining = usable_max.saturating_sub(current_peak);
             (Some(usable_pct), Some(remaining))
@@ -286,6 +290,32 @@ mod tests {
         };
         let payload = context_usage_payload("sid", &entry, None);
         assert_eq!(payload["remaining_usable_tokens"], 184_000);
+    }
+
+    #[test]
+    fn context_usage_payload_grown_past_400k_keeps_400k_window() {
+        let entry = SessionEntry {
+            segments: vec![420_000],
+            segment_low: Some(360_000),
+            updated_at: 100,
+            context_window_size: Some(1_000_000),
+            ..Default::default()
+        };
+        let payload = context_usage_payload("sid", &entry, None);
+        assert_eq!(payload["remaining_usable_tokens"], 0);
+    }
+
+    #[test]
+    fn context_usage_payload_prefers_window_saved_by_statusline() {
+        let entry = SessionEntry {
+            segments: vec![300_000],
+            updated_at: 100,
+            context_window_size: Some(1_000_000),
+            compact_window: Some(1_000_000),
+            ..Default::default()
+        };
+        let payload = context_usage_payload("sid", &entry, Some(400_000));
+        assert_eq!(payload["remaining_usable_tokens"], 667_000);
     }
 
     #[test]
