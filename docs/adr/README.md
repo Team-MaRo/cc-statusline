@@ -84,7 +84,7 @@ Chosen option: "...", because ...
 
 **Principles and conventions**
 
-- [0001](0001-documentation-arc42-and-madr.md) Where documentation goes: arc42 overview and MADR records (proposed)
+- [0001](0001-documentation-arc42-and-madr.md) Where documentation goes: arc42 overview and MADR records
 - [0002](0002-rust-binary.md) A statusline that runs on every refresh: an own Rust binary instead of ccstatusline
 - [0003](0003-format-strings-as-arguments.md) Configuring the statusline: format strings as positional arguments
 - [0004](0004-tolerant-input.md) Changes in Claude Code's statusline JSON: tolerant input, missing data renders empty

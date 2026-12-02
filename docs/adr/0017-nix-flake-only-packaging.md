@@ -11,14 +11,14 @@ decision-makers: [D3strukt0r]
 Besides the release binaries ([0016](0016-versionless-release-binaries-homebrew-tap.md)),
 cc-statusline is offered as a Nix package and as an OCI image, and contributors need a development
 environment with the Rust toolchain. Before the public history, a compose setup provided that
-environment (AGENTS.md: `nix develop` "replaces the old compose `dev` service").
+environment (AGENTS.md on 2026-12-01: `nix develop` "replaces the old compose `dev` service").
 
 Where are the package, the container image and the development shell defined?
 
 ## Decision Drivers
 
-- One definition for the package, the image and the dev shell (AGENTS.md: "the flake is the
-  single source of truth").
+- One definition for the package, the image and the dev shell (AGENTS.md on 2026-12-01: "the
+  flake is the single source of truth").
 - The image built with the same build settings as the package, including the timezone filter of
   [0012](0012-peak-hours-filtered-tz-database.md).
 - Reproducible images: identical sources give an identical image config (comment in
@@ -76,6 +76,6 @@ The `nix` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) ru
 
 - On 2026-12-02 the `push` trigger in `docker.yml` (on `develop` and `*.*.*` tags) is commented
   out, as it was in the initial commit; images are built only by manual dispatch. AGENTS.md
-  describes the tag trigger.
+  described a tag trigger until it was corrected on 2026-12-02.
 - A dev container ([`.devcontainer/devcontainer.json`](../../.devcontainer/devcontainer.json),
   based on a Rust image) exists alongside the Nix dev shell.

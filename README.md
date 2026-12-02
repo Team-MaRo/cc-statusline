@@ -255,6 +255,8 @@ If you prefer another statusline tool but still want the MCP server's `context_u
 
 ## Development
 
+How the pieces fit together and why: [docs/architecture.md](docs/architecture.md) and the decision records in [docs/adr/](docs/adr/README.md).
+
 ```sh
 cargo test
 cargo build --release
@@ -309,6 +311,8 @@ cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxil
 > The GNU toolchain (`stable-x86_64-pc-windows-gnu`) is **not** supported: a transitive dependency (`chrono`/`windows-link`) makes it invoke `dlltool`, which needs an assembler (`as.exe`) that rustup's bundled MinGW doesn't ship.
 
 If linking fails with `link: extra operand ...`, Git Bash's `/usr/bin/link.exe` (coreutils) is shadowing MSVC's `link.exe` — build from PowerShell or a Developer Command Prompt instead.
+
+Some locked-down machines (Application Control policy) block running build scripts from inside the project's own `target/` directory — set `CARGO_TARGET_DIR` to a path under `%LOCALAPPDATA%` to work around it.
 
 ## Contributing
 

@@ -41,7 +41,7 @@ and musl for amd64 and arm64 through cross-rs, macOS amd64 and arm64, Windows am
 - **No version in the name**, so `releases/latest/download/<asset>` always resolves to the newest
   build.
 - **No `.sha256` sidecars**, because GitHub shows each asset's sha256 digest on the release page
-  and through the API (comment in the workflow, AGENTS.md).
+  and through the API (comment in the workflow, AGENTS.md on 2026-12-01).
 - **macOS binaries ad-hoc signed** after the rename, because Apple Silicon only executes signed
   binaries; they are not notarized (comment in the workflow).
 

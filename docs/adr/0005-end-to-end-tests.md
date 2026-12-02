@@ -16,7 +16,7 @@ break them, but a change users would see does?
 ## Decision Drivers
 
 - The output for a given input and arguments is the contract ("that's the contract",
-  [`AGENTS.md`](../../AGENTS.md)).
+  AGENTS.md on 2026-12-01).
 - Time and persistence must be deterministic in tests.
 - Other drivers: not recorded.
 

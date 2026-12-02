@@ -29,7 +29,7 @@ Which toolchain is supported for Windows builds?
 
 Chosen option: "MSVC only", because the GNU toolchain does not build the project: a transitive
 dependency (`chrono` through `windows-link`) makes it run `dlltool`, which needs an assembler
-(`as.exe`) that rustup's bundled MinGW does not ship (AGENTS.md, README).
+(`as.exe`) that rustup's bundled MinGW does not ship (AGENTS.md on 2026-12-01, README).
 
 - The Build Tools are installed once with `winget`; builds run from a shell where MSVC's `cl` and
   `link` are on `PATH`, for example after sourcing `vcvars64.bat`.
@@ -63,7 +63,6 @@ dependency (`chrono` through `windows-link`) makes it run `dlltool`, which needs
 
 ## More Information
 
-- Step-by-step setup: [AGENTS.md](../../AGENTS.md#windows-from-source-builds) and
-  [README.md](../../README.md#windows-build-notes).
-- The Windows section has been in AGENTS.md since the initial public commit (f31bb95,
-  2026-06-21).
+- Step-by-step setup: [README.md, "Windows build notes"](../../README.md#windows-build-notes).
+- AGENTS.md carried a copy of the Windows section from the initial public commit (f31bb95,
+  2026-06-21) until 2026-12-02, when it became a link to the README.

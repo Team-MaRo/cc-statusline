@@ -17,8 +17,8 @@ How should the binary react to input it does not expect?
 
 ## Decision Drivers
 
-- Tolerate shape changes in the input (stated in [`AGENTS.md`](../../AGENTS.md)).
-- Missing or invalid JSON is non-fatal (stated in [`AGENTS.md`](../../AGENTS.md)).
+- Tolerate shape changes in the input (stated in AGENTS.md on 2026-12-01).
+- Missing or invalid JSON is non-fatal (stated in AGENTS.md on 2026-12-01).
 - Reasons beyond these two: not recorded.
 
 ## Considered Options

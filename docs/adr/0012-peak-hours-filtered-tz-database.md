@@ -17,7 +17,8 @@ How should the binary resolve Pacific time correctly all year without growing mu
 
 ## Decision Drivers
 
-- Correct across daylight saving changes (the window is "DST-aware" in README and AGENTS.md).
+- Correct across daylight saving changes (the window is "DST-aware" in README and AGENTS.md on
+  2026-12-01).
 - Binary size: chrono-tz bundles the IANA database, and the full database costs about 1.1 MB
   (comment in [`.cargo/config.toml`](../../.cargo/config.toml)).
 - Every build path produces the same binary: `cargo build`, `cargo install`, CI, the release
