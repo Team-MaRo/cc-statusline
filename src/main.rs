@@ -1,5 +1,6 @@
 mod bar;
 mod color;
+mod compact_window;
 mod context;
 mod duration;
 mod format;
@@ -63,6 +64,15 @@ FLAGS
                  kept). Off by default — state is retained forever unless this
                  is set. DUR = seconds or s/m/h/d/w suffix, e.g. 30d, 12h, 4w.
                  (also: CC_STATUSLINE_STATE_TTL_SECONDS env, in seconds)
+  --compact-window <N>
+                 Claude Code's auto-compact window, for the usable-budget
+                 tokens (%cuu %cpu %cubu %ctpu). Match your /autocompact
+                 setting, e.g. 400k or 1M; clamped to the context window.
+                 Default: 400k on 1M windows (Claude Code's auto
+                 setting since 2.1.334) while usage is at most 400k,
+                 else the full window.
+                 (also: CC_STATUSLINE_COMPACT_WINDOW, then Claude Code's own
+                 CLAUDE_CODE_AUTO_COMPACT_WINDOW env)
   --debug        dump stdin JSON to stderr before rendering
   --passthrough  write stdin JSON unchanged to stdout; still updates the
                  MCP state file. Use to chain another statusline tool:
@@ -83,7 +93,7 @@ TOKENS — MODEL / SESSION
 
 TOKENS — CONTEXT WINDOW
   %cu, %ctx, %context      composite bar + tokens + percent vs full window.  e.g. \"[█▓░░░░░░░░] 156k/1.0M (16%)\"
-  %cuu, %ctx_usable        composite bar + tokens + percent vs usable budget (pre-auto-compact).  e.g. \"[█▓░░░░░░░░] 156k/967k (16%)\"
+  %cuu, %ctx_usable        composite bar + tokens + percent vs usable budget (pre-auto-compact).  e.g. \"[████▒░░░░░] 156k/367k (43%)\"
   %cub, %ctx_bar           bar only.  e.g. \"[█▓░░░░░░░░]\"
   %cup, %ctx_pct           used % (rounded); colored by the auto-compact gradient (same as %cpu).  e.g. \"16%\"
   %ct, %ctx_tokens         used/max pair.  e.g. \"156k/1.0M\"
@@ -91,7 +101,7 @@ TOKENS — CONTEXT WINDOW
   %ctm, %ctx_tokens_max    max tokens only.  e.g. \"1.0M\"
   %cpu, %ctx_pct_usable    used % of pre-auto-compact budget (window minus Claude Code's ~33k auto-compact reserve); gradients green→yellow→bright_yellow→red at 70/85/95%.  e.g. \"19.5%\"
   %cubu, %ctx_bar_usable   usable-scaled bar.  e.g. \"[█▓░░░░░░░░]\"
-  %ctpu, %ctx_tokens_usable  used / usable pair.  e.g. \"156k/967k\"
+  %ctpu, %ctx_tokens_usable  used / usable pair.  e.g. \"156k/367k\"
   %tt, %tokens_total       cumulative session tokens (sum of per-compact-segment peaks; persisted in $XDG_CACHE_HOME/cc-statusline/sessions.json; retained forever unless --prune is set).  e.g. \"4.8M\"
   %ts, %total_speed        throughput (tokens per API-second).  e.g. \"62 tok/s\"
 
@@ -150,6 +160,7 @@ struct Args {
     debug: bool,
     passthrough: bool,
     prune: Option<u64>,
+    compact_window: Option<u64>,
 }
 
 /// Parse a retention duration: bare seconds or an `s`/`m`/`h`/`d`/`w` suffix
@@ -178,6 +189,7 @@ fn parse_args() -> Result<Args, i32> {
         debug: false,
         passthrough: false,
         prune: None,
+        compact_window: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -208,6 +220,14 @@ fn parse_args() -> Result<Args, i32> {
             }
             s if s.starts_with("--prune=") => {
                 out.prune = parse_duration(&s[8..]);
+            }
+            "--compact-window" => {
+                if let Some(v) = it.next() {
+                    out.compact_window = compact_window::parse(&v);
+                }
+            }
+            s if s.starts_with("--compact-window=") => {
+                out.compact_window = compact_window::parse(&s[17..]);
             }
             _ => out.lines.push(a),
         }
@@ -264,7 +284,7 @@ fn main() {
         return;
     }
 
-    let context = tokens::Context::new(input, now);
+    let context = tokens::Context::new(input, now, compact_window::resolve(args.compact_window));
 
     let raw_lines: Vec<String> = if args.lines.is_empty() {
         DEFAULT_LINES.iter().map(|s| s.to_string()).collect()

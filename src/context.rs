@@ -25,11 +25,16 @@ pub fn context_bar_smart(context_window: &ContextWindow, exceeds: bool) -> Optio
     Some(format!("[{}]", threshold_bar(percent, threshold)))
 }
 
-pub fn context_bar_usable_smart(context_window: &ContextWindow, exceeds: bool) -> Option<String> {
-    let percent = used_percent_usable(context_window)?;
+pub fn context_bar_usable_smart(
+    context_window: &ContextWindow,
+    exceeds: bool,
+    compact_window: Option<u64>,
+) -> Option<String> {
+    let percent = used_percent_usable(context_window, compact_window)?;
     let threshold = if exceeds {
         let size = context_window.context_window_size?;
-        let ratio = usable_ratio(size);
+        let used = tokens_used(context_window).unwrap_or(0);
+        let ratio = usable_ratio(size, used, compact_window);
         threshold_percent(context_window)
             .map(|t| (t / ratio).min(100.0))
             .unwrap_or(100.0)
@@ -107,35 +112,69 @@ pub fn context_bar(context_window: &ContextWindow) -> Option<String> {
 // size: a 20k output reserve plus a 13k auto-compact buffer. Confirmed on 1M
 // sessions, whose context peaks at ~967k before compacting (ratio ≈0.967); a 200k
 // window gets 167k (ratio 0.835). So usable = (size - 33k) / size, not a fixed
-// per-tier ratio.
+// per-tier ratio. A lowered auto-compact window (`/autocompact`) keeps the same
+// reserve inside it.
 const USABLE_RESERVE_TOKENS: u64 = 33_000;
 
-pub fn usable_ratio(size: u64) -> f64 {
-    if size <= USABLE_RESERVE_TOKENS {
+// Since Claude Code 2.1.334 the auto setting compacts most 1M models at ~400k.
+// A conversation already past that (resumed past 400k, or a system prompt over
+// ~180k) keeps the full window until it compacts.
+const LARGE_WINDOW_TOKENS: u64 = 1_000_000;
+const LARGE_WINDOW_DEFAULT_COMPACT: u64 = 400_000;
+
+pub fn usable_max(size: u64, used: u64, compact_window: Option<u64>) -> u64 {
+    let default = if size >= LARGE_WINDOW_TOKENS && used <= LARGE_WINDOW_DEFAULT_COMPACT {
+        LARGE_WINDOW_DEFAULT_COMPACT
+    } else {
+        size
+    };
+    let window = compact_window.unwrap_or(default).min(size);
+    if window <= USABLE_RESERVE_TOKENS {
+        return window;
+    }
+    window - USABLE_RESERVE_TOKENS
+}
+
+pub fn usable_ratio(size: u64, used: u64, compact_window: Option<u64>) -> f64 {
+    if size == 0 {
         return 1.0;
     }
-    (size - USABLE_RESERVE_TOKENS) as f64 / size as f64
+    usable_max(size, used, compact_window) as f64 / size as f64
 }
 
-pub fn used_percent_usable(context_window: &ContextWindow) -> Option<f64> {
+pub fn used_percent_usable(
+    context_window: &ContextWindow,
+    compact_window: Option<u64>,
+) -> Option<f64> {
     let percent = used_percent_or_zero(context_window)?;
     let size = context_window.context_window_size?;
-    Some(percent / usable_ratio(size))
+    let used = tokens_used(context_window).unwrap_or(0);
+    Some(percent / usable_ratio(size, used, compact_window))
 }
 
-pub fn context_bar_usable(context_window: &ContextWindow) -> Option<String> {
-    let percent = used_percent_usable(context_window)?;
+pub fn context_bar_usable(
+    context_window: &ContextWindow,
+    compact_window: Option<u64>,
+) -> Option<String> {
+    let percent = used_percent_usable(context_window, compact_window)?;
     Some(format!("[{}]", plain_bar(percent)))
 }
 
-pub fn tokens_usable_max(context_window: &ContextWindow) -> Option<u64> {
+pub fn tokens_usable_max(
+    context_window: &ContextWindow,
+    compact_window: Option<u64>,
+) -> Option<u64> {
     let size = context_window.context_window_size?;
-    Some(((size as f64) * usable_ratio(size)).floor() as u64)
+    let used = tokens_used(context_window).unwrap_or(0);
+    Some(usable_max(size, used, compact_window))
 }
 
-pub fn tokens_pair_usable(context_window: &ContextWindow) -> Option<String> {
+pub fn tokens_pair_usable(
+    context_window: &ContextWindow,
+    compact_window: Option<u64>,
+) -> Option<String> {
     let used = tokens_used(context_window)?;
-    let max = tokens_usable_max(context_window)?;
+    let max = tokens_usable_max(context_window, compact_window)?;
     Some(format!("{}/{}", format_tokens(used), format_tokens(max)))
 }
 
@@ -146,9 +185,13 @@ pub fn context_composite(context_window: &ContextWindow) -> Option<String> {
     Some(format!("{} {} ({:.0}%)", bar, pair, percent))
 }
 
-pub fn context_composite_usable(context_window: &ContextWindow, exceeds: bool) -> Option<String> {
-    let percent = used_percent_usable(context_window)?;
-    let bar = context_bar_usable_smart(context_window, exceeds)?;
-    let pair = tokens_pair_usable(context_window).unwrap_or_default();
+pub fn context_composite_usable(
+    context_window: &ContextWindow,
+    exceeds: bool,
+    compact_window: Option<u64>,
+) -> Option<String> {
+    let percent = used_percent_usable(context_window, compact_window)?;
+    let bar = context_bar_usable_smart(context_window, exceeds, compact_window)?;
+    let pair = tokens_pair_usable(context_window, compact_window).unwrap_or_default();
     Some(format!("{} {} ({:.0}%)", bar, pair, percent))
 }

@@ -50,7 +50,7 @@ Some locked-down machines (Application Control policy) block running build scrip
 
 Binary entry: `src/main.rs`. Flow per invocation:
 
-1. `parse_args` — each positional = one format line (max 3, `MAX_LINES` in main.rs). Flags: `--no-color`, `--now <unix>`, `--prune <dur>`, `--debug`, `-V`, `-h`. `NOW` and `NO_COLOR` env vars mirror flags.
+1. `parse_args` — each positional = one format line (max 3, `MAX_LINES` in main.rs). Flags: `--no-color`, `--now <unix>`, `--prune <dur>`, `--compact-window <n>`, `--debug`, `-V`, `-h`. `NOW` and `NO_COLOR` env vars mirror flags.
 2. Read stdin → `input::Input` (serde_json, `from_str(..).unwrap_or_default()` — missing/invalid JSON is non-fatal, tokens render empty).
 3. `state::record(&input, now, prune)` persists per-session token + cost state to `$XDG_CACHE_HOME/cc-statusline/sessions.json` (see State below).
 4. Build `tokens::Context` — pre-computes rate-limit parts (`rate::rate_part` for both 5h/300min and 7d/10080min windows), git branch/diff via `git::branch` / `git::diff_counts` shelling out in `cwd`.
@@ -65,11 +65,12 @@ Module map:
 - `bar.rs` — bar glyph rendering. 10 cells × 3 sub-levels (`░` → `▒` → `▓` → `█`); used drives the glyph, expected shown as green ghost at matching sub-level, over-curve red.
 - `rate.rs` — rate-limit math: computes used%, bar, Δ% vs linear expected curve, Δt vs expected remaining time, reset countdown. Window length passed in minutes.
 - `peak.rs` — peak-hours logic (5–11 AM US/Pacific, Mon–Fri). DST-aware via `chrono-tz` (`America::Los_Angeles`). The bundled IANA db is filtered to that one zone by `CHRONO_TZ_TIMEZONE_FILTER`, set with `force = true` in `.cargo/config.toml` (keeps the binary ~1.1 MB smaller than the full db; requires chrono-tz's `filter-by-regex` feature). Colors label red in-peak, green off-peak.
-- `context.rs` — context-window bar/percent, including `_usable` variants scaled against the pre-auto-compact budget. Claude Code auto-compacts a constant ~33k below the window (20k output reserve + 13k buffer), so usable = `(size - 33_000) / size` (≈0.967 at 1M, 0.835 at 200k) — confirmed by 1M sessions peaking at ~967k before compacting. A user-set `/autocompact` window isn't exposed in the statusline input.
+- `context.rs` — context-window bar/percent, including `_usable` variants scaled against the pre-auto-compact budget. Claude Code auto-compacts a constant ~33k below the window (20k output reserve + 13k buffer), so usable = `(size - 33_000) / size` (≈0.967 at 1M, 0.835 at 200k) — confirmed by 1M sessions peaking at ~967k before compacting. Since Claude Code 2.1.334 the auto setting compacts most 1M models at ~400k, so windows ≥1M default to a 400k compact window (367k usable), switching to the full window once usage is past 400k (a resumed conversation or a >180k system prompt keeps 1M until it compacts). The `/autocompact` window isn't exposed in the statusline input, so an override comes in via `--compact-window` / env (`compact_window.rs`); the 33k reserve applies inside that window, clamped to the context size.
 - `state.rs` — persistence. Per-session `cost_segments` + token `segments` (each survives Claude resetting the value mid-chat by starting a new segment); per-session `daily_cost` ledger keyed `YYYY-MM-DD` (local tz). `%cd`/`%cm`/`%ca` are computed by aggregating every session's `daily_cost`. Pruning is opt-in (`--prune <dur>` / `CC_STATUSLINE_STATE_TTL_SECONDS`); off by default.
 - `git.rs` — `git rev-parse --abbrev-ref HEAD` + `git diff --numstat HEAD` in the input `cwd`.
 - `input.rs` — serde structs mirroring Claude Code's statusline JSON schema (model, workspace, cost, rate_limits, context, etc.). All fields `Option`; tolerate shape changes.
 - `mcp.rs` — `cc-statusline mcp` stdio MCP server (read-only `context_usage`, `rate_limits`, `session_summary` tools over the persisted state file).
+- `compact_window.rs` — parses `400k`/`1M` token counts and resolves the auto-compact window: `--compact-window`, else `CC_STATUSLINE_COMPACT_WINDOW`, else Claude Code's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. Used by the statusline and the MCP server.
 - `duration.rs` — ms → `14m12s` style.
 
 Tests (`tests/render.rs`) drive the binary end-to-end by piping JSON + format args and asserting stdout — that's the contract. Keep JSON fixtures there when adding tokens. State/persistence has unit tests in `src/state.rs`; tests pin `TZ=UTC` and use temp `XDG_CACHE_HOME`.
