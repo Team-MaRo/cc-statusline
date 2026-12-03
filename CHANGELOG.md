@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/Team-MaRo/cc-statusline/compare/0.2.0...0.3.0) (2026-12-03)
+
+
+### ✨ Features
+
+* default 1M context to a 400k auto-compact window, add override ([c83d286](https://github.com/Team-MaRo/cc-statusline/commit/c83d286e9582e7447a82fd9af95fba283300475a))
+
+
+### 🐛 Bug Fixes
+
+* judge resumed chats by history and share the compact window with MCP ([ecd02bf](https://github.com/Team-MaRo/cc-statusline/commit/ecd02bf1583ae845b90f75ab84e9680309890159))
+* raise auto-compact reserve to 33k for usable context budget ([2ebaaa9](https://github.com/Team-MaRo/cc-statusline/commit/2ebaaa9bcaca6f56e94a2f073eea60def663560b))
+
+
+### 📚 Documentation
+
+* add arc42 architecture overview, move architecture out of AGENTS.md ([37d9c4b](https://github.com/Team-MaRo/cc-statusline/commit/37d9c4b155f485b3962bf3e88ccf2bc6cfb7b86a))
+* record architecture decisions as MADR records ([b9edad3](https://github.com/Team-MaRo/cc-statusline/commit/b9edad3b6c371e09b43a2a44e0eda0512ba946eb))
+
 ## [0.2.0](https://github.com/Team-MaRo/cc-statusline/compare/0.1.2...0.2.0) (2026-09-25)
 
 
