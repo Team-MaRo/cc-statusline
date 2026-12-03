@@ -72,7 +72,7 @@ Smart defaults (used when no `:style` is given on a token):
 - `%effort` — `low/minimal/none` green, `medium` yellow, `high` red, anything else bright_red.
 - `%ctx_tokens` / `%ctx_tokens_used` / `%ctx_tokens_usable` — "used" portion goes red when `exceeds_200k_tokens` is true, else green. `%ctx_tokens_max` is never auto-colored.
 - `%ctx_bar` / `%ctx_bar_usable` — filled bar cells beyond the 200k mark are red, the rest stays uncolored.
-- `%ctx_pct` (`%cup`) and `%ctx_pct_usable` (`%cpu`) — gradient against the auto-compact threshold (100% usable = compact): green below 70%, yellow 70–85%, bright_yellow 85–95%, red at 95%+. Ignores `exceeds_200k_tokens`. Usable budget = `context_window_size − 20k` (Claude Code reserves a roughly constant ~20k before auto-compact, so ≈98% of a 1M window and ≈90% of a 200k window — matches Claude Code's "X% context used" footer at both ends). The composite `%ctx` / `%cu` displays the raw % but colors it with the same gradient, so the pct portion turns red as auto-compact nears.
+- `%ctx_pct` (`%cup`) and `%ctx_pct_usable` (`%cpu`) — gradient against the auto-compact threshold (100% usable = compact): green below 70%, yellow 70–85%, bright_yellow 85–95%, red at 95%+. Ignores `exceeds_200k_tokens`. Usable budget = `context_window_size − 33k` (Claude Code auto-compacts a constant ~33k below the window — 20k output reserve + 13k buffer — so ≈83.5% of a 200k window). Since Claude Code 2.1.334, the auto setting compacts most 1M models at ~400k, so 1M windows default to a 400k compact window → 367k usable. A conversation resumed when already past that point keeps the full window until it compacts, so a conversation never seen at or below 367k since its last compaction gets the full window (967k usable). Claude Code also keeps the full window when the system prompt and tools exceed ~180k, and for some scheduled sessions; the statusline can't detect those, so pass `--compact-window 1M` there. The `/autocompact` window isn't visible in the statusline input: if you changed it (e.g. `/autocompact 1m` → 967k usable), pass the same value with `--compact-window`; the 33k reserve applies inside that window. The composite `%ctx` / `%cu` displays the raw % but colors it with the same gradient, so the pct portion turns red as auto-compact nears.
 - `%diff` — added count green, removed count red.
 
 Any explicit `:style` on a token overrides these defaults.
@@ -147,13 +147,13 @@ Honors `NO_COLOR` env and `--no-color` flag.
 | `%e` | `%effort` / `%thinking` | `effort.level` | `medium` |
 | `%f` | `%fast` | `fast_mode` | `fast` or empty |
 | `%cu` | `%ctx` / `%context` | context vs full window | `[█▒░░░░░░░░] 156k/1M (16%)` |
-| `%cuu` | `%ctx_usable` | context vs usable budget (pre-auto-compact) | `[█▒░░░░░░░░] 156k/980k (16%)` |
+| `%cuu` | `%ctx_usable` | context vs usable budget (pre-auto-compact) | `[████▒░░░░░] 156k/367k (43%)` |
 | `%cup` | `%ctx_pct` | | `16%` |
-| `%cpu` | `%ctx_pct_usable` | % of usable budget (matches CC "X% context used") | `19.5%` |
+| `%cpu` | `%ctx_pct_usable` | % of usable budget; 100% is where auto-compact runs (pairs with Claude Code's "X% until auto-compact" warning) | `19.5%` |
 | `%cub` | `%ctx_bar` | | `[█▒░░░░░░░░]` |
 | `%cubu` | `%ctx_bar_usable` | bar vs usable budget | `[█▒░░░░░░░░]` |
 | `%ct` | `%ctx_tokens` | used/full pair | `40k/1M` |
-| `%ctpu` | `%ctx_tokens_usable` | used/usable pair | `40k/980k` |
+| `%ctpu` | `%ctx_tokens_usable` | used/usable pair | `40k/367k` |
 | `%ctu` / `%ctm` | `%ctx_tokens_used` / `%ctx_tokens_max` | used or max alone | `156k` / `1M` |
 | `%tt` | `%tokens_total` | cumulative session tokens — sum of `total_input + total_output` peaks per compaction segment; persisted in `$XDG_CACHE_HOME/cc-statusline/sessions.json`. Retained forever unless `--prune` (or `CC_STATUSLINE_STATE_TTL_SECONDS`) is set. | `4.8M` |
 | `%rl5` | `%rate5h` | 5-hour rate limit | `rl5h:▕bar▏N%(Δ%) 3h27m(Δ±t)` |
@@ -191,6 +191,7 @@ Each cell of the bar fills progressively as `░` → `▒` → `▓` → `█` 
 - `--no-color` / `NO_COLOR=1`
 - `--now <unix>` / `NOW=<unix>` (for testing)
 - `--prune <DUR>` drop persisted sessions older than `DUR` (`30d`, `12h`, `4w`, or bare seconds; current session always kept). Off by default — state is retained forever unless set. Mirrors `CC_STATUSLINE_STATE_TTL_SECONDS`.
+- `--compact-window <N>` Claude Code's auto-compact window (`400k`, `1M`, or a plain number) for the usable-budget tokens; match your `/autocompact` setting. Defaults to `400k` on 1M windows unless the conversation was resumed past that point, else the full window. Values below Claude Code's 100k minimum are ignored; the value is clamped to the context window. Saved with the session, so the MCP server uses the same window. Falls back to `CC_STATUSLINE_COMPACT_WINDOW`, then `CLAUDE_CODE_AUTO_COMPACT_WINDOW`.
 - `--debug` dump stdin JSON to stderr
 - `--passthrough` write stdin JSON unchanged to stdout while still updating the MCP state file — chain another statusline tool downstream (see [Using a different statusline renderer](#using-a-different-statusline-renderer))
 - `-V` / `--version`, `-h` / `--help`
@@ -204,6 +205,8 @@ Each cell of the bar fills progressively as `░` → `▒` → `▓` → `█` 
 | `CC_VIM_MODE` | unset | Value rendered by the `%vim` token (e.g. `NORMAL`, `INSERT`). Typically set by a vim-mode integration. |
 | `XDG_CACHE_HOME` | `~/.cache` | Base directory for `cc-statusline/sessions.json` (the `%tokens_total` state file). |
 | `CC_STATUSLINE_STATE_TTL_SECONDS` | _unset_ (no pruning) | Opt-in retention: when set (seconds), session entries older than this are pruned on each invocation (current session always kept). Equivalent to the `--prune` flag, which takes precedence. Each session carries its own cost ledger, so pruning a session also drops its contribution to the day/month/all-time totals. |
+| `CC_STATUSLINE_COMPACT_WINDOW` | unset | Auto-compact window for the usable-budget tokens and the MCP `context_usage` tool (`400k`, `1M`, or a plain number). Mirrors `--compact-window`, which takes precedence. |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | unset | Claude Code's own variable; when set in Claude Code's `settings.json` `env`, the statusline inherits it and uses it as the auto-compact window if neither of the above is set. |
 
 ## MCP server
 
@@ -251,6 +254,8 @@ If you prefer another statusline tool but still want the MCP server's `context_u
 `--passthrough` reads Claude Code's JSON from stdin, updates `~/.cache/cc-statusline/sessions.json` (so the MCP server has fresh data), then writes the JSON unchanged to stdout for the downstream tool to render. Any positional format args are ignored in this mode.
 
 ## Development
+
+How the pieces fit together and why: [docs/architecture.md](docs/architecture.md) and the decision records in [docs/adr/](docs/adr/README.md).
 
 ```sh
 cargo test
@@ -306,6 +311,8 @@ cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxil
 > The GNU toolchain (`stable-x86_64-pc-windows-gnu`) is **not** supported: a transitive dependency (`chrono`/`windows-link`) makes it invoke `dlltool`, which needs an assembler (`as.exe`) that rustup's bundled MinGW doesn't ship.
 
 If linking fails with `link: extra operand ...`, Git Bash's `/usr/bin/link.exe` (coreutils) is shadowing MSVC's `link.exe` — build from PowerShell or a Developer Command Prompt instead.
+
+Some locked-down machines (Application Control policy) block running build scripts from inside the project's own `target/` directory — set `CARGO_TARGET_DIR` to a path under `%LOCALAPPDATA%` to work around it.
 
 ## Contributing
 

@@ -7,6 +7,8 @@ fn run(format_lines: &[&str], now: i64, stdin_json: &str) -> String {
     cmd.env("NO_COLOR", "1")
         .env("NOW", now.to_string())
         .env_remove("CC_VIM_MODE")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -190,11 +192,90 @@ fn cwd_base_only_basename() {
 
 #[test]
 fn ctx_percent_usable_scales_against_usable_budget() {
-    // 200k reserves ~20k → usable 180k (ratio 0.90). 45% raw → 45/0.90 = 50%.
+    // 200k reserves ~33k → usable 167k (ratio 0.835). 41.75% raw → 41.75/0.835 = 50%.
     let out = run(
         &["%cpu"],
         0,
-        r#"{"context_window":{"context_window_size":200000,"used_percentage":45}}"#,
+        r#"{"context_window":{"context_window_size":200000,"used_percentage":41.75}}"#,
+    );
+    assert_eq!(out, "50.0%\n");
+}
+
+fn run_with_env(args: &[&str], env: &[(&str, &str)], stdin_json: &str) -> String {
+    let exe = env!("CARGO_BIN_EXE_cc-statusline");
+    let mut cmd = Command::new(exe);
+    cmd.env("NO_COLOR", "1")
+        .env("NOW", "0")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+        .envs(env.iter().copied())
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().expect("spawn");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(stdin_json.as_bytes())
+        .unwrap();
+    String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+}
+
+const CTX_1M_200K: &str =
+    r#"{"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":200000}}}"#;
+
+#[test]
+fn compact_window_flag_lowers_usable_budget() {
+    let out = run_with_env(&["--compact-window", "400k", "%ctpu"], &[], CTX_1M_200K);
+    assert_eq!(out, "200k/367k\n");
+    let out = run_with_env(&["--compact-window=400000", "%ctpu"], &[], CTX_1M_200K);
+    assert_eq!(out, "200k/367k\n");
+}
+
+#[test]
+fn compact_window_env_vars_in_precedence_order() {
+    let out = run_with_env(
+        &["%ctpu"],
+        &[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "500k")],
+        CTX_1M_200K,
+    );
+    assert_eq!(out, "200k/467k\n");
+    let out = run_with_env(
+        &["%ctpu"],
+        &[
+            ("CC_STATUSLINE_COMPACT_WINDOW", "400k"),
+            ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "500k"),
+        ],
+        CTX_1M_200K,
+    );
+    assert_eq!(out, "200k/367k\n");
+    let out = run_with_env(
+        &["--compact-window", "300k", "%ctpu"],
+        &[("CC_STATUSLINE_COMPACT_WINDOW", "400k")],
+        CTX_1M_200K,
+    );
+    assert_eq!(out, "200k/267k\n");
+}
+
+#[test]
+fn compact_window_clamped_to_context_window() {
+    let out = run_with_env(
+        &["--compact-window", "1M", "%ctpu"],
+        &[],
+        r#"{"context_window":{"context_window_size":200000,"current_usage":{"input_tokens":100000}}}"#,
+    );
+    assert_eq!(out, "100k/167k\n");
+}
+
+#[test]
+fn compact_window_scales_usable_percent() {
+    // 400k window − 33k reserve = 367k usable; 183.5k used → 50%.
+    let out = run_with_env(
+        &["--compact-window", "400k", "%cpu"],
+        &[],
+        r#"{"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":183500}}}"#,
     );
     assert_eq!(out, "50.0%\n");
 }
@@ -206,6 +287,8 @@ fn run_with_cache(format_lines: &[&str], stdin_json: &str, cache_dir: &std::path
         .env("NOW", "0")
         .env("XDG_CACHE_HOME", cache_dir)
         .env_remove("CC_VIM_MODE")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -221,6 +304,45 @@ fn run_with_cache(format_lines: &[&str], stdin_json: &str, cache_dir: &std::path
         .unwrap();
     let out = child.wait_with_output().unwrap();
     String::from_utf8(out.stdout).unwrap()
+}
+
+fn tempfile_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("cc-statusline-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn ctx_1m_session(sid: &str, used: u64) -> String {
+    format!(
+        r#"{{"session_id":"{sid}","context_window":{{"context_window_size":1000000,"current_usage":{{"input_tokens":{used}}}}}}}"#
+    )
+}
+
+#[test]
+fn ctpu_session_grown_past_400k_keeps_400k_window() {
+    // Seen at 360k before, so it is about to compact, not a resumed 1M conversation.
+    let dir = tempfile_dir("grown");
+    run_with_cache(&["%ctpu"], &ctx_1m_session("grown", 360_000), &dir);
+    let out = run_with_cache(&["%ctpu"], &ctx_1m_session("grown", 420_000), &dir);
+    assert_eq!(out, "420k/367k\n");
+}
+
+#[test]
+fn ctpu_session_resumed_past_400k_uses_full_window() {
+    let dir = tempfile_dir("resumed");
+    run_with_cache(&["%ctpu"], &ctx_1m_session("resumed", 783_000), &dir);
+    let out = run_with_cache(&["%ctpu"], &ctx_1m_session("resumed", 790_000), &dir);
+    assert_eq!(out, "790k/967k\n");
+}
+
+#[test]
+fn ctpu_session_after_compaction_back_on_400k_window() {
+    let dir = tempfile_dir("compacted");
+    run_with_cache(&["%ctpu"], &ctx_1m_session("compacted", 783_000), &dir);
+    let out = run_with_cache(&["%ctpu"], &ctx_1m_session("compacted", 40_000), &dir);
+    assert_eq!(out, "40k/367k\n");
 }
 
 #[test]
@@ -261,6 +383,8 @@ fn run_with_cache_at(
         .env("TZ", tz)
         .env("XDG_CACHE_HOME", cache_dir)
         .env_remove("CC_VIM_MODE")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -580,6 +704,8 @@ fn run_color(format_lines: &[&str], stdin_json: &str) -> String {
     cmd.env_remove("NO_COLOR")
         .env("NOW", "0")
         .env_remove("CC_VIM_MODE")
+        .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
+        .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -652,10 +778,10 @@ fn ctx_user_style_overrides_default() {
 
 #[test]
 fn ctx_pct_usable_green_below_70() {
-    // 45% raw of 200k (usable 180k) → usable = 50% → green
+    // 41.75% raw of 200k (usable 167k) → usable = 50% → green
     let out = run_color(
         &["%cpu"],
-        r#"{"context_window":{"context_window_size":200000,"used_percentage":45}}"#,
+        r#"{"context_window":{"context_window_size":200000,"used_percentage":41.75}}"#,
     );
     assert!(
         out.contains("\x1b[32m") && out.contains("50.0%"),
@@ -666,10 +792,10 @@ fn ctx_pct_usable_green_below_70() {
 
 #[test]
 fn ctx_pct_usable_yellow_at_75() {
-    // 67.5% raw of 200k (usable 180k) → usable = 75% → yellow
+    // 62.625% raw of 200k (usable 167k) → usable = 75% → yellow
     let out = run_color(
         &["%cpu"],
-        r#"{"context_window":{"context_window_size":200000,"used_percentage":67.5}}"#,
+        r#"{"context_window":{"context_window_size":200000,"used_percentage":62.625}}"#,
     );
     assert!(
         out.contains("\x1b[33m") && out.contains("75.0%"),
@@ -680,10 +806,10 @@ fn ctx_pct_usable_yellow_at_75() {
 
 #[test]
 fn ctx_pct_usable_bright_yellow_at_90() {
-    // 81% raw of 200k (usable 180k) → usable = 90% → bright_yellow
+    // 75.15% raw of 200k (usable 167k) → usable = 90% → bright_yellow
     let out = run_color(
         &["%cpu"],
-        r#"{"context_window":{"context_window_size":200000,"used_percentage":81}}"#,
+        r#"{"context_window":{"context_window_size":200000,"used_percentage":75.15}}"#,
     );
     assert!(
         out.contains("\x1b[93m") && out.contains("90.0%"),
@@ -694,10 +820,10 @@ fn ctx_pct_usable_bright_yellow_at_90() {
 
 #[test]
 fn ctx_pct_usable_red_at_100() {
-    // 90% raw of 200k (usable 180k) → usable = 100% → red
+    // 83.5% raw of 200k (usable 167k) → usable = 100% → red
     let out = run_color(
         &["%cpu"],
-        r#"{"context_window":{"context_window_size":200000,"used_percentage":90}}"#,
+        r#"{"context_window":{"context_window_size":200000,"used_percentage":83.5}}"#,
     );
     assert!(
         out.contains("\x1b[31m") && out.contains("100.0%"),
@@ -708,10 +834,10 @@ fn ctx_pct_usable_red_at_100() {
 
 #[test]
 fn ctx_pct_usable_ignores_exceeds_200k_flag() {
-    // exceeds_200k_tokens=true but usable% low → still green, never red.
+    // exceeds_200k_tokens=true but usable% low (150k of 367k ≈ 41%) → still green, never red.
     let out = run_color(
         &["%cpu"],
-        r#"{"context_window":{"context_window_size":1000000,"used_percentage":25.0},"exceeds_200k_tokens":true}"#,
+        r#"{"context_window":{"context_window_size":1000000,"used_percentage":15.0},"exceeds_200k_tokens":true}"#,
     );
     assert!(
         out.contains("\x1b[32m") && !out.contains("\x1b[31m"),
@@ -729,37 +855,80 @@ fn empty_token_between_space_separators_collapses_once() {
 
 #[test]
 fn cuu_composite_renders_bar_tokens_pct_on_1m() {
-    // 1M, 10% used → usable budget = 980k, pct_usable ≈ 10.2%.
+    // 1M, 10% used → default 400k compact window, usable 367k, pct_usable ≈ 27.2%.
     let out = run(
         &["%cuu"],
         0,
         r#"{"context_window":{"context_window_size":1000000,"used_percentage":10}}"#,
     );
-    assert!(out.contains("100k/980k"), "got: {:?}", out);
-    assert!(out.contains("(10%)"), "got: {:?}", out);
+    assert!(out.contains("100k/367k"), "got: {:?}", out);
+    assert!(out.contains("(27%)"), "got: {:?}", out);
     assert!(out.starts_with('['), "expected bar prefix, got: {:?}", out);
 }
 
 #[test]
-fn cpu_uses_98pct_ratio_on_1m_context() {
-    // 95% raw of 1M → 95 / 0.98 ≈ 96.9%, no longer capped at 100%.
+fn cpu_defaults_to_400k_compact_window_on_1m_context() {
+    // 35% raw of 1M = 350k of 367k usable ≈ 95.4%.
     let out = run(
         &["%cpu"],
         0,
+        r#"{"context_window":{"context_window_size":1000000,"used_percentage":35}}"#,
+    );
+    assert_eq!(out, "95.4%\n");
+}
+
+#[test]
+fn ctpu_past_400k_on_default_falls_back_to_full_window() {
+    // Resumed conversation already past 400k: Claude Code keeps 1M until it compacts.
+    let out = run(
+        &["%ctpu"],
+        0,
+        r#"{"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":783000}}}"#,
+    );
+    assert_eq!(out, "783k/967k\n");
+}
+
+#[test]
+fn ctpu_at_367k_on_default_keeps_400k_window() {
+    // At the compact point itself it is about to compact, not resumed past it.
+    let out = run(
+        &["%ctpu"],
+        0,
+        r#"{"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":367000}}}"#,
+    );
+    assert_eq!(out, "367k/367k\n");
+}
+
+#[test]
+fn ctpu_past_400k_with_explicit_window_keeps_it() {
+    let out = run(
+        &["--compact-window=400k", "%ctpu"],
+        0,
+        r#"{"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":783000}}}"#,
+    );
+    assert_eq!(out, "783k/367k\n");
+}
+
+#[test]
+fn cpu_full_1m_compact_window_uses_967_ratio() {
+    // `/autocompact 1m`: 95% raw → 95 / 0.967 ≈ 98.2%.
+    let out = run(
+        &["--compact-window=1M", "%cpu"],
+        0,
         r#"{"context_window":{"context_window_size":1000000,"used_percentage":95}}"#,
     );
-    assert_eq!(out, "96.9%\n");
+    assert_eq!(out, "98.2%\n");
 }
 
 #[test]
 fn ctx_pct_default_gradient_yellow_at_75pct_usable() {
-    // 200k size (usable 180k), 72% raw → 72/0.90 = 80% usable → yellow.
+    // 200k size (usable 167k), 65% raw → 65/0.835 ≈ 77.8% usable → yellow.
     let out = run_color(
         &["%cup"],
-        r#"{"context_window":{"context_window_size":200000,"used_percentage":72}}"#,
+        r#"{"context_window":{"context_window_size":200000,"used_percentage":65}}"#,
     );
     assert!(
-        out.contains("\x1b[33m") && out.contains("72%"),
+        out.contains("\x1b[33m") && out.contains("65%"),
         "got: {:?}",
         out
     );
@@ -767,7 +936,7 @@ fn ctx_pct_default_gradient_yellow_at_75pct_usable() {
 
 #[test]
 fn ctx_pct_default_gradient_red_near_compact() {
-    // 1M size, 95% raw → 95/0.98 ≈ 96.9% usable → red.
+    // 1M size, 95% raw: past 400k, so the full window applies → 95/0.967 ≈ 98.2% → red.
     let out = run_color(
         &["%cup"],
         r#"{"context_window":{"context_window_size":1000000,"used_percentage":95}}"#,
@@ -838,12 +1007,12 @@ fn ctx_used_number_green_without_exceeds_flag() {
 }
 
 #[test]
-fn cpu_uses_90pct_ratio_at_200k_size() {
-    // 200k reserves ~20k → usable 180k (ratio 0.90). 45% raw → 45 / 0.90 = 50%.
+fn cpu_uses_835_ratio_at_200k_size() {
+    // 200k reserves ~33k → usable 167k (ratio 0.835). 41.75% raw → 41.75 / 0.835 = 50%.
     let out = run(
         &["%cpu"],
         0,
-        r#"{"context_window":{"context_window_size":200000,"used_percentage":45}}"#,
+        r#"{"context_window":{"context_window_size":200000,"used_percentage":41.75}}"#,
     );
     assert_eq!(out, "50.0%\n");
 }

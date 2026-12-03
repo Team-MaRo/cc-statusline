@@ -64,7 +64,7 @@ jobs:
 
       - name: Install cross
         if: ${{ matrix.cross }}
-        uses: taiki-e/install-action@v2.87.15
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: cross
 

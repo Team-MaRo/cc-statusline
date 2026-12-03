@@ -8,7 +8,8 @@ use rmcp::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::context::usable_ratio;
+use crate::compact_window;
+use crate::context::{default_compact_window, usable_max};
 use crate::rate::{rate_metrics, FIVE_HOUR_WINDOW_MIN, SEVEN_DAY_WINDOW_MIN};
 use crate::state::{self, AllSessions, RateLimitsSnapshot, SessionEntry};
 
@@ -128,7 +129,7 @@ fn payload_context_usage(requested: Option<&str>) -> Value {
         None => return json!({ "error": "no session state on disk yet" }),
     };
     match pick_session(&all, requested) {
-        Some((sid, entry)) => context_usage_payload(sid, entry),
+        Some((sid, entry)) => context_usage_payload(sid, entry, compact_window::resolve(None)),
         None => json!({ "error": "no matching session" }),
     }
 }
@@ -150,7 +151,7 @@ fn payload_session_summary(requested: Option<&str>) -> Value {
         None => return json!({ "error": "no session state on disk yet" }),
     };
     let context = match pick_session(&all, requested) {
-        Some((sid, entry)) => context_usage_payload(sid, entry),
+        Some((sid, entry)) => context_usage_payload(sid, entry, compact_window::resolve(None)),
         None => Value::Null,
     };
     let rate = match &all.rate_limits {
@@ -176,7 +177,7 @@ fn pick_session<'a>(
     }
 }
 
-fn context_usage_payload(sid: &str, entry: &SessionEntry) -> Value {
+fn context_usage_payload(sid: &str, entry: &SessionEntry, compact_window: Option<u64>) -> Value {
     let current_peak = entry.segments.last().copied().unwrap_or(0);
     let total: u64 = entry.segments.iter().sum();
     let size = entry.context_window_size;
@@ -187,8 +188,11 @@ fn context_usage_payload(sid: &str, entry: &SessionEntry) -> Value {
     };
     let (usable_percent, remaining_usable_tokens) = match size {
         Some(s) if s > 0 => {
-            let ratio = usable_ratio(s);
-            let usable_max = ((s as f64) * ratio).floor() as u64;
+            let window = entry
+                .compact_window
+                .or(compact_window)
+                .or_else(|| default_compact_window(s, entry.segment_low.unwrap_or(current_peak)));
+            let usable_max = usable_max(s, window);
             let usable_pct = (current_peak as f64) / (usable_max as f64) * 100.0;
             let remaining = usable_max.saturating_sub(current_peak);
             (Some(usable_pct), Some(remaining))
@@ -266,14 +270,52 @@ mod tests {
             context_window_size: Some(1_000_000),
             ..Default::default()
         };
-        let payload = context_usage_payload("sid", &entry);
+        let payload = context_usage_payload("sid", &entry, None);
         assert_eq!(payload["current_segment_peak"], 30_000);
         assert_eq!(payload["total_across_segments"], 230_000);
         let used_pct = payload["used_percent"].as_f64().unwrap();
         assert!((used_pct - 3.0).abs() < 0.01);
         let usable_pct = payload["usable_percent"].as_f64().unwrap();
-        assert!((usable_pct - 3.061).abs() < 0.01);
-        assert_eq!(payload["remaining_usable_tokens"], 950_000);
+        assert!((usable_pct - 8.174).abs() < 0.01);
+        assert_eq!(payload["remaining_usable_tokens"], 337_000);
+    }
+
+    #[test]
+    fn context_usage_payload_past_400k_uses_full_window() {
+        let entry = SessionEntry {
+            segments: vec![783_000],
+            updated_at: 100,
+            context_window_size: Some(1_000_000),
+            ..Default::default()
+        };
+        let payload = context_usage_payload("sid", &entry, None);
+        assert_eq!(payload["remaining_usable_tokens"], 184_000);
+    }
+
+    #[test]
+    fn context_usage_payload_grown_past_400k_keeps_400k_window() {
+        let entry = SessionEntry {
+            segments: vec![420_000],
+            segment_low: Some(360_000),
+            updated_at: 100,
+            context_window_size: Some(1_000_000),
+            ..Default::default()
+        };
+        let payload = context_usage_payload("sid", &entry, None);
+        assert_eq!(payload["remaining_usable_tokens"], 0);
+    }
+
+    #[test]
+    fn context_usage_payload_prefers_window_saved_by_statusline() {
+        let entry = SessionEntry {
+            segments: vec![300_000],
+            updated_at: 100,
+            context_window_size: Some(1_000_000),
+            compact_window: Some(1_000_000),
+            ..Default::default()
+        };
+        let payload = context_usage_payload("sid", &entry, Some(400_000));
+        assert_eq!(payload["remaining_usable_tokens"], 667_000);
     }
 
     #[test]

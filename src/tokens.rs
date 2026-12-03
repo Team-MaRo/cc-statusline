@@ -18,10 +18,24 @@ pub struct Context {
     effort: Option<String>,
     branch: Option<String>,
     diff: Option<(u64, u64)>,
+    compact_window: Option<u64>,
+}
+
+/// Claude Code's auto-compact window on its default setting, judged from how low
+/// this conversation's usage has been since it last compacted.
+fn default_compact_window(input: &Input) -> Option<u64> {
+    let cw = input.context_window.as_ref()?;
+    let size = cw.context_window_size?;
+    let low = input
+        .session_id
+        .as_deref()
+        .and_then(state::read_segment_low)
+        .or_else(|| context::tokens_used(cw))?;
+    context::default_compact_window(size, low)
 }
 
 impl Context {
-    pub fn new(input: Input, now: i64) -> Self {
+    pub fn new(input: Input, now: i64, compact_override: Option<u64>) -> Self {
         let home = std::env::var("HOME").ok();
         let (rl5_raw, rl7_raw) = match &input.rate_limits {
             Some(rl) => (rl.five_hour.as_ref(), rl.seven_day.as_ref()),
@@ -45,6 +59,7 @@ impl Context {
             Some(p) if p.exists() => (git::branch(p), git::diff_counts(p)),
             _ => (None, None),
         };
+        let compact_window = compact_override.or_else(|| default_compact_window(&input));
         Context {
             input,
             now,
@@ -54,6 +69,7 @@ impl Context {
             effort,
             branch,
             diff,
+            compact_window,
         }
     }
 
@@ -125,7 +141,7 @@ impl Context {
             .input
             .context_window
             .as_ref()
-            .and_then(context::used_percent_usable)
+            .and_then(|cw| context::used_percent_usable(cw, self.compact_window))
             .unwrap_or(0.0);
         if percent >= 95.0 {
             "red"
@@ -155,7 +171,9 @@ impl Context {
         let exceeds = self.ctx_exceeds();
         match name {
             "cub" | "ctx_bar" => context::context_bar_smart(cw, exceeds),
-            "cubu" | "ctx_bar_usable" => context::context_bar_usable_smart(cw, exceeds),
+            "cubu" | "ctx_bar_usable" => {
+                context::context_bar_usable_smart(cw, exceeds, self.compact_window)
+            }
             "ct" | "ctx_tokens" => {
                 let used = context::tokens_used_str(cw)?;
                 let max = context::tokens_max_str(cw)?;
@@ -163,7 +181,8 @@ impl Context {
             }
             "ctpu" | "ctx_tokens_usable" => {
                 let used = context::tokens_used_str(cw)?;
-                let max = context::tokens_usable_max(cw).map(context::format_tokens)?;
+                let max = context::tokens_usable_max(cw, self.compact_window)
+                    .map(context::format_tokens)?;
                 Some(format!("{}/{}", color::wrap(&used, used_color), max))
             }
             "cu" | "ctx" | "context" => {
@@ -184,10 +203,11 @@ impl Context {
             }
             "cuu" | "ctx_usable" => {
                 cw.context_window_size?;
-                let bar = context::context_bar_usable_smart(cw, exceeds)?;
+                let bar = context::context_bar_usable_smart(cw, exceeds, self.compact_window)?;
                 let used = context::tokens_used_str(cw)?;
-                let max = context::tokens_usable_max(cw).map(context::format_tokens)?;
-                let percent = context::used_percent_usable(cw).unwrap_or(0.0);
+                let max = context::tokens_usable_max(cw, self.compact_window)
+                    .map(context::format_tokens)?;
+                let percent = context::used_percent_usable(cw, self.compact_window).unwrap_or(0.0);
                 let usable_color = self.ctx_usable_color();
                 let pct = color::wrap(&format!("{:.0}%", percent), usable_color);
                 Some(format!(
@@ -229,8 +249,9 @@ impl Context {
                 _ => None,
             },
             "cu" | "ctx" | "context" => context_window.and_then(context::context_composite),
-            "cuu" | "ctx_usable" => context_window
-                .and_then(|cw| context::context_composite_usable(cw, self.ctx_exceeds())),
+            "cuu" | "ctx_usable" => context_window.and_then(|cw| {
+                context::context_composite_usable(cw, self.ctx_exceeds(), self.compact_window)
+            }),
             "cup" | "ctx_pct" => {
                 let context_window = context_window?;
                 context_window.context_window_size?;
@@ -244,10 +265,14 @@ impl Context {
             "ctu" | "ctx_tokens_used" => context_window.and_then(context::tokens_used_str),
             "ctm" | "ctx_tokens_max" => context_window.and_then(context::tokens_max_str),
             "cpu" | "ctx_pct_usable" => context_window
-                .and_then(context::used_percent_usable)
+                .and_then(|cw| context::used_percent_usable(cw, self.compact_window))
                 .map(|p| format!("{:.1}%", p)),
-            "cubu" | "ctx_bar_usable" => context_window.and_then(context::context_bar_usable),
-            "ctpu" | "ctx_tokens_usable" => context_window.and_then(context::tokens_pair_usable),
+            "cubu" | "ctx_bar_usable" => {
+                context_window.and_then(|cw| context::context_bar_usable(cw, self.compact_window))
+            }
+            "ctpu" | "ctx_tokens_usable" => {
+                context_window.and_then(|cw| context::tokens_pair_usable(cw, self.compact_window))
+            }
             "tt" | "tokens_total" => self
                 .session_or_live_tokens()
                 .filter(|n| *n > 0)

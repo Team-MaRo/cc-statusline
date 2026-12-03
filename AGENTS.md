@@ -1,6 +1,8 @@
 # AGENTS.md
 
-Guidance for AI agents (Claude Code and others) working in this repository.
+Guidance for AI agents (Claude Code and others) working in this repository. The overview is
+[docs/architecture.md](docs/architecture.md); decisions and their reasons are in
+[docs/adr/](docs/adr/README.md). Read both before changing structure.
 
 ## What this is
 
@@ -24,55 +26,18 @@ NOW=1776940000 echo '<json>' | cc-statusline '%rl5 %pk'
 nix build .#dockerImage && docker load < result
 echo '{"model":{"display_name":"Opus"}}' | docker run -i --rm cc-statusline:latest '%m'
 
-# Dev shell with the Rust toolchain (replaces the old compose `dev` service):
+# Dev shell with the Rust toolchain:
 nix develop
 ```
 
-### Windows from-source builds
+Trying a build in Claude Code: [docs/architecture.md, chapter 7](docs/architecture.md#7-deployment-view) (the statusline runs the first `cc-statusline` on `PATH`; on macOS a copied binary must be re-signed). Windows builds: [README.md, "Windows build notes"](README.md#windows-build-notes).
 
-Use the **MSVC** toolchain (the rustup default, `stable-x86_64-pc-windows-msvc`). The GNU toolchain is *not* viable here: a transitive dep (`chrono`/`windows-link`) makes it run `dlltool`, which needs an assembler (`as.exe`) that rustup's bundled MinGW doesn't ship.
+## Conventions
 
-1. Install the build tools + linker + Windows SDK (one-time):
-   ```sh
-   winget install --id Microsoft.VisualStudio.2022.BuildTools -e \
-     --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-   ```
-2. Build from a shell where MSVC `cl`/`link` are on PATH — easiest is to source `vcvars64.bat` first (a plain PowerShell/cmd prompt won't have them):
-   ```powershell
-   cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" && cargo build --release'
-   ```
-   Don't build from Git Bash: its `/usr/bin/link.exe` shadows the MSVC linker.
-3. The statusline runs `cc-statusline` from PATH (`~/.cargo/bin`), which is a *separate* file from `target/release/`. After building, copy the new binary over it (or `cargo install --path .`) or the statusline keeps running the old version.
-
-Some locked-down machines (Application Control policy) block running build scripts from inside the project's own `target/` dir — set `CARGO_TARGET_DIR` to a path under `%LOCALAPPDATA%` to work around it.
-
-## Architecture
-
-Binary entry: `src/main.rs`. Flow per invocation:
-
-1. `parse_args` — each positional = one format line (max 3, `MAX_LINES` in main.rs). Flags: `--no-color`, `--now <unix>`, `--prune <dur>`, `--debug`, `-V`, `-h`. `NOW` and `NO_COLOR` env vars mirror flags.
-2. Read stdin → `input::Input` (serde_json, `from_str(..).unwrap_or_default()` — missing/invalid JSON is non-fatal, tokens render empty).
-3. `state::record(&input, now, prune)` persists per-session token + cost state to `$XDG_CACHE_HOME/cc-statusline/sessions.json` (see State below).
-4. Build `tokens::Context` — pre-computes rate-limit parts (`rate::rate_part` for both 5h/300min and 7d/10080min windows), git branch/diff via `git::branch` / `git::diff_counts` shelling out in `cwd`.
-5. For each format line: `format::parse` → `Vec<Seg>` (Lit / Tok / Group / LineBreak), then `format::render_segs` with closure resolving token names via `context.resolve(name, styles)`.
-6. Print joined output; trailing newline only if non-empty.
-
-Module map:
-
-- `format.rs` — format parser + renderer. Grammar: `%name`, `%name:style[:style…]`, `%[style content]` span, `%%` literal, `\n` line split. Unknown tokens render `%name` verbatim + stderr warning. Missing data collapses one surrounding space so separators don't double up.
-- `tokens.rs` — `Context::resolve(name, styles)` is the single dispatch point from format names (short + long aliases, e.g. `%m`/`%model`) to rendered strings. Add new tokens here AND document them in `main.rs::print_help` AND `README.md`.
-- `color.rs` — ANSI codes, global disable flag (`set_disabled`). Honors NO_COLOR.
-- `bar.rs` — bar glyph rendering. 10 cells × 3 sub-levels (`░` → `▒` → `▓` → `█`); used drives the glyph, expected shown as green ghost at matching sub-level, over-curve red.
-- `rate.rs` — rate-limit math: computes used%, bar, Δ% vs linear expected curve, Δt vs expected remaining time, reset countdown. Window length passed in minutes.
-- `peak.rs` — peak-hours logic (5–11 AM US/Pacific, Mon–Fri). DST-aware via `chrono-tz` (`America::Los_Angeles`). The bundled IANA db is filtered to that one zone by `CHRONO_TZ_TIMEZONE_FILTER`, set with `force = true` in `.cargo/config.toml` (keeps the binary ~1.1 MB smaller than the full db; requires chrono-tz's `filter-by-regex` feature). Colors label red in-peak, green off-peak.
-- `context.rs` — context-window bar/percent, including `_usable` variants scaled against the pre-auto-compact budget. Claude Code reserves a roughly constant ~20k off the top before auto-compact, so usable = `(size - 20_000) / size` (≈0.98 at 1M, ≈0.90 at 200k) — confirmed against Claude's own "X% context used" footer at both ends.
-- `state.rs` — persistence. Per-session `cost_segments` + token `segments` (each survives Claude resetting the value mid-chat by starting a new segment); per-session `daily_cost` ledger keyed `YYYY-MM-DD` (local tz). `%cd`/`%cm`/`%ca` are computed by aggregating every session's `daily_cost`. Pruning is opt-in (`--prune <dur>` / `CC_STATUSLINE_STATE_TTL_SECONDS`); off by default.
-- `git.rs` — `git rev-parse --abbrev-ref HEAD` + `git diff --numstat HEAD` in the input `cwd`.
-- `input.rs` — serde structs mirroring Claude Code's statusline JSON schema (model, workspace, cost, rate_limits, context, etc.). All fields `Option`; tolerate shape changes.
-- `mcp.rs` — `cc-statusline mcp` stdio MCP server (read-only `context_usage`, `rate_limits`, `session_summary` tools over the persisted state file).
-- `duration.rs` — ms → `14m12s` style.
-
-Tests (`tests/render.rs`) drive the binary end-to-end by piping JSON + format args and asserting stdout — that's the contract. Keep JSON fixtures there when adding tokens. State/persistence has unit tests in `src/state.rs`; tests pin `TZ=UTC` and use temp `XDG_CACHE_HOME`.
+- **Documentation** follows [0001](docs/adr/0001-documentation-arc42-and-madr.md): a decision that meets the test in [docs/adr/README.md](docs/adr/README.md) gets a record; a value lives only in the file that applies it, and prose links that file. A change to the structure updates [docs/architecture.md](docs/architecture.md) in the same change.
+- **Tests** drive the built binary ([0005](docs/adr/0005-end-to-end-tests.md)): keep JSON fixtures in `tests/render.rs` when adding tokens. State tests pin `TZ=UTC` and use a temp `XDG_CACHE_HOME`. Test helpers clear `CC_STATUSLINE_COMPACT_WINDOW` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, so a value set in the shell running `cargo test` can't change results; a new helper does the same.
+- **Token names**: every token gets a short and a long alias; help text and README show both.
+- **GitHub Actions**: use `${{ github.token }}`, not `${{ secrets.GITHUB_TOKEN }}`. The cross-repo PAT is the org secret `GH_PAT`; pass it to `gh` as `GH_TOKEN: ${{ secrets.GH_PAT }}` and guard steps that need it with `if: ${{ env.GH_TOKEN != '' }}`. `secrets.GH_TOKEN` does not exist and resolves empty, silently skipping the step.
 
 ## When adding a token
 
@@ -85,4 +50,6 @@ Four places must agree, or tests/docs drift:
 
 ## Release
 
-`.github/release-please-config.json` (+ `.github/release-please-manifest.json`) drives release-please. `release-artifacts.yml` builds versionless raw binaries on each published release (`cc-statusline-<os>-<arch>[-libc][.exe]`, no `.sha256` sidecars — GitHub exposes asset digests) and dispatches a bump to the Homebrew tap (separate repo `Team-MaRo/homebrew-tap`; needs `GH_PAT` secret, no-op without it). The tap's prebuilt-binary formula + bump workflow live in that repo. `flake.nix` packages it for Nix (CHRONO_TZ filter set explicitly in the derivation) and builds the OCI image (`packages.dockerImage`, Linux only) via `pkgs.dockerTools.streamLayeredImage` + `Team-MaRo/nix-utils`'s `fixOciImageHistory`. `docker.yml` builds + pushes multi-arch images (amd64/arm64, riscv64 opt-in) to Docker Hub on `*.*.*` release tags — no-op until `vars.IMAGE_NAME`/`vars.DOCKERHUB_USERNAME` + `secrets.DOCKERHUB_TOKEN` are set. No Dockerfile (the flake is the single source of truth). Workflows trigger on the `master` branch.
+- Versioning and changelog: release-please on `master`, `develop` as the integration branch ([0015](docs/adr/0015-release-please-develop-master.md)).
+- Release binaries and the Homebrew tap bump: [`release-artifacts.yml`](.github/workflows/release-artifacts.yml) ([0016](docs/adr/0016-versionless-release-binaries-homebrew-tap.md)); the tap bump needs the `GH_PAT` secret and is skipped without it.
+- Nix package and OCI image: [`flake.nix`](flake.nix), no Dockerfile ([0017](docs/adr/0017-nix-flake-only-packaging.md)). [`docker.yml`](.github/workflows/docker.yml) builds and pushes the multi-arch image only when started by hand (its tag trigger is commented out), and does nothing until `vars.IMAGE_NAME`, `vars.DOCKERHUB_USERNAME` and `secrets.DOCKERHUB_TOKEN` are set.

@@ -32,6 +32,14 @@ pub(crate) struct SessionEntry {
     pub(crate) updated_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) context_window_size: Option<u64>,
+    /// Lowest context usage seen since the last compaction (the current
+    /// segment). A segment never seen low was resumed past the compact point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) segment_low: Option<u64>,
+    /// The auto-compact window the statusline was configured with
+    /// (`--compact-window` or env), so the MCP server reads the same budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) compact_window: Option<u64>,
     /// Per-chat cost peaks. Claude Code can reset `total_cost_usd` to ~0
     /// mid-chat; each reset starts a new segment, so the chat total
     /// (sum of peaks) never goes backwards. Mirrors `segments` for tokens.
@@ -56,7 +64,8 @@ impl SessionEntry {
 /// `now` is the resolved unix time (NOW override or wall clock) — drives month
 /// bucketing and prune staleness. `prune` is `Some(ttl_secs)` to drop sessions
 /// older than the TTL (current session always kept), or `None` to keep all.
-pub fn record(input: &Input, now: i64, prune: Option<u64>) {
+/// `compact_window` is the configured auto-compact window, stored per session.
+pub fn record(input: &Input, now: i64, prune: Option<u64>, compact_window: Option<u64>) {
     let Some(path) = sessions_path() else {
         return;
     };
@@ -92,25 +101,33 @@ pub fn record(input: &Input, now: i64, prune: Option<u64>) {
                     changed = true;
                 }
             }
+            if entry.compact_window != compact_window {
+                entry.compact_window = compact_window;
+                changed = true;
+            }
             let cur = crate::context::current_usage_sum(cw).unwrap_or(0);
             if cur > 0 {
-                let seg_changed = match entry.segments.last_mut() {
-                    None => {
-                        entry.segments.push(cur);
-                        true
-                    }
-                    Some(last_peak) => {
-                        if cur < *last_peak / 2 {
-                            entry.segments.push(cur);
-                            true
-                        } else if cur > *last_peak {
+                let new_segment = match entry.segments.last() {
+                    None => true,
+                    Some(&last_peak) => cur < last_peak / 2,
+                };
+                let mut seg_changed = false;
+                if new_segment {
+                    entry.segments.push(cur);
+                    entry.segment_low = Some(cur);
+                    seg_changed = true;
+                } else {
+                    if let Some(last_peak) = entry.segments.last_mut() {
+                        if cur > *last_peak {
                             *last_peak = cur;
-                            true
-                        } else {
-                            false
+                            seg_changed = true;
                         }
                     }
-                };
+                    if entry.segment_low.is_none_or(|low| cur < low) {
+                        entry.segment_low = Some(cur);
+                        seg_changed = true;
+                    }
+                }
                 if seg_changed {
                     entry.updated_at = now;
                     changed = true;
@@ -196,6 +213,12 @@ pub(crate) fn read_session_total(session_id: &str) -> Option<u64> {
     let all = load(&path)?;
     let entry = all.sessions.get(&sid)?;
     Some(entry.segments.iter().sum())
+}
+
+pub(crate) fn read_segment_low(session_id: &str) -> Option<u64> {
+    let sid = sanitize(session_id)?;
+    let path = sessions_path()?;
+    load(&path)?.sessions.get(&sid)?.segment_low
 }
 
 pub(crate) fn read_session_cost(session_id: &str) -> Option<f64> {
@@ -333,6 +356,7 @@ mod tests {
             context_window_size: None,
             cost_segments: Vec::new(),
             daily_cost: BTreeMap::new(),
+            ..Default::default()
         }
     }
 
@@ -415,6 +439,7 @@ mod tests {
                     context_window_size: Some(1_000_000),
                     cost_segments: vec![12.5],
                     daily_cost: BTreeMap::new(),
+                    ..Default::default()
                 },
             )]),
         };
