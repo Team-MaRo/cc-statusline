@@ -103,5 +103,7 @@ inside the 400k window.
 
 ## More Information
 
+- The window `/autocompact` saved in Claude Code's settings files:
+  [0020](0020-compact-window-from-claude-code-settings.md)
 - Claude Code model configuration: https://code.claude.com/docs/en/model-config
 - Commit `c83d286` ("feat: default 1M context to a 400k auto-compact window, add override")

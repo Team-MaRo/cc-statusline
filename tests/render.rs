@@ -1,11 +1,19 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+fn empty_claude_config_dir() -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("cc-statusline-empty-claude-config");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 fn run(format_lines: &[&str], now: i64, stdin_json: &str) -> String {
     let exe = env!("CARGO_BIN_EXE_cc-statusline");
     let mut cmd = Command::new(exe);
     cmd.env("NO_COLOR", "1")
         .env("NOW", now.to_string())
+        .env("CLAUDE_CONFIG_DIR", empty_claude_config_dir())
         .env_remove("CC_VIM_MODE")
         .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
         .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
@@ -206,6 +214,7 @@ fn run_with_env(args: &[&str], env: &[(&str, &str)], stdin_json: &str) -> String
     let mut cmd = Command::new(exe);
     cmd.env("NO_COLOR", "1")
         .env("NOW", "0")
+        .env("CLAUDE_CONFIG_DIR", empty_claude_config_dir())
         .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
         .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
         .envs(env.iter().copied())
@@ -280,12 +289,163 @@ fn compact_window_scales_usable_percent() {
     assert_eq!(out, "50.0%\n");
 }
 
+struct ClaudeDirs {
+    config: std::path::PathBuf,
+    project: std::path::PathBuf,
+}
+
+fn claude_dirs(tag: &str) -> ClaudeDirs {
+    let root = tempfile_dir(&format!("claude-settings-{tag}"));
+    let dirs = ClaudeDirs {
+        config: root.join("config"),
+        project: root.join("project"),
+    };
+    std::fs::create_dir_all(&dirs.config).unwrap();
+    std::fs::create_dir_all(dirs.project.join(".claude")).unwrap();
+    dirs
+}
+
+impl ClaudeDirs {
+    fn user(&self, json: &str) -> &Self {
+        std::fs::write(self.config.join("settings.json"), json).unwrap();
+        self
+    }
+
+    fn project(&self, json: &str) -> &Self {
+        std::fs::write(self.project.join(".claude/settings.json"), json).unwrap();
+        self
+    }
+
+    fn project_local(&self, json: &str) -> &Self {
+        std::fs::write(self.project.join(".claude/settings.local.json"), json).unwrap();
+        self
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)], model_id: &str) -> String {
+        let stdin_json = serde_json::json!({
+            "model": {"id": model_id},
+            "workspace": {"project_dir": self.project},
+            "context_window": {"context_window_size": 1_000_000, "current_usage": {"input_tokens": 200_000}}
+        })
+        .to_string();
+        let config = self.config.to_str().unwrap();
+        let mut all_env = vec![("CLAUDE_CONFIG_DIR", config)];
+        all_env.extend_from_slice(env);
+        run_with_env(args, &all_env, &stdin_json)
+    }
+}
+
+const FABLE: &str = "claude-fable-5-2";
+const OPUS: &str = "claude-opus-5-5";
+const FABLE_1M: &str = r#"{"modelSettings":{"claude-fable-5-2":{"autoCompactWindow":1000000}}}"#;
+
+#[test]
+fn settings_per_model_window_applies_to_that_model_only() {
+    let dirs = claude_dirs("per-model");
+    dirs.user(FABLE_1M);
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/967k\n");
+    assert_eq!(dirs.run(&["%ctpu"], &[], OPUS), "200k/367k\n");
+}
+
+#[test]
+fn settings_top_level_window_applies_to_any_model() {
+    let dirs = claude_dirs("top-level");
+    dirs.user(r#"{"autoCompactWindow":500000}"#);
+    assert_eq!(dirs.run(&["%ctpu"], &[], OPUS), "200k/467k\n");
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/467k\n");
+}
+
+#[test]
+fn settings_per_model_beats_top_level_in_same_file() {
+    let dirs = claude_dirs("same-file");
+    dirs.user(
+        r#"{"autoCompactWindow":500000,"modelSettings":{"claude-fable-5-2":{"autoCompactWindow":1000000}}}"#,
+    );
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/967k\n");
+    assert_eq!(dirs.run(&["%ctpu"], &[], OPUS), "200k/467k\n");
+}
+
+#[test]
+fn settings_files_in_scope_order() {
+    let dirs = claude_dirs("scopes");
+    dirs.user(FABLE_1M);
+    dirs.project(r#"{"modelSettings":{"claude-fable-5-2":{"autoCompactWindow":500000}}}"#);
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/467k\n");
+    dirs.project_local(r#"{"modelSettings":{"claude-fable-5-2":{"autoCompactWindow":300000}}}"#);
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/267k\n");
+}
+
+#[test]
+fn settings_higher_file_top_level_beats_lower_file_per_model() {
+    let dirs = claude_dirs("top-beats-model");
+    dirs.user(FABLE_1M)
+        .project(r#"{"autoCompactWindow":500000}"#);
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/467k\n");
+}
+
+#[test]
+fn settings_auto_in_higher_file_stops_the_search() {
+    let dirs = claude_dirs("auto");
+    dirs.user(FABLE_1M)
+        .project(r#"{"modelSettings":{"claude-fable-5-2":{"autoCompactWindow":"auto"}}}"#);
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/367k\n");
+}
+
+#[test]
+fn settings_lose_to_env_vars_and_flag() {
+    let dirs = claude_dirs("env-flag");
+    dirs.user(FABLE_1M);
+    let env = [("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "500k")];
+    assert_eq!(dirs.run(&["%ctpu"], &env, FABLE), "200k/467k\n");
+    let env = [("CC_STATUSLINE_COMPACT_WINDOW", "400k")];
+    assert_eq!(dirs.run(&["%ctpu"], &env, FABLE), "200k/367k\n");
+    let flag = ["--compact-window", "300k", "%ctpu"];
+    assert_eq!(dirs.run(&flag, &[], FABLE), "200k/267k\n");
+}
+
+#[test]
+fn settings_match_variant_and_dated_model_ids() {
+    let dirs = claude_dirs("model-ids");
+    dirs.user(FABLE_1M);
+    assert_eq!(
+        dirs.run(&["%ctpu"], &[], "claude-fable-5-2[1m]"),
+        "200k/967k\n"
+    );
+    assert_eq!(
+        dirs.run(&["%ctpu"], &[], "claude-fable-5-2-20261101"),
+        "200k/967k\n"
+    );
+}
+
+#[test]
+fn settings_ignore_small_values_and_broken_files() {
+    let dirs = claude_dirs("invalid");
+    dirs.user(r#"{"modelSettings":{"claude-fable-5-2":{"autoCompactWindow":50000}}}"#);
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/367k\n");
+    dirs.user(FABLE_1M).project("{not json");
+    assert_eq!(dirs.run(&["%ctpu"], &[], FABLE), "200k/967k\n");
+}
+
+#[test]
+fn settings_without_project_dir_read_user_file_only() {
+    let dirs = claude_dirs("no-project");
+    dirs.user(FABLE_1M);
+    let config = dirs.config.to_str().unwrap();
+    let out = run_with_env(
+        &["%ctpu"],
+        &[("CLAUDE_CONFIG_DIR", config)],
+        r#"{"model":{"id":"claude-fable-5-2"},"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":200000}}}"#,
+    );
+    assert_eq!(out, "200k/967k\n");
+}
+
 fn run_with_cache(format_lines: &[&str], stdin_json: &str, cache_dir: &std::path::Path) -> String {
     let exe = env!("CARGO_BIN_EXE_cc-statusline");
     let mut cmd = Command::new(exe);
     cmd.env("NO_COLOR", "1")
         .env("NOW", "0")
         .env("XDG_CACHE_HOME", cache_dir)
+        .env("CLAUDE_CONFIG_DIR", empty_claude_config_dir())
         .env_remove("CC_VIM_MODE")
         .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
         .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
@@ -382,6 +542,7 @@ fn run_with_cache_at(
         .env("NOW", now.to_string())
         .env("TZ", tz)
         .env("XDG_CACHE_HOME", cache_dir)
+        .env("CLAUDE_CONFIG_DIR", empty_claude_config_dir())
         .env_remove("CC_VIM_MODE")
         .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
         .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
@@ -628,6 +789,7 @@ fn vim_env_token_renders_when_set() {
     cmd.env("NO_COLOR", "1")
         .env("NOW", "0")
         .env("CC_VIM_MODE", "NORMAL")
+        .env("CLAUDE_CONFIG_DIR", empty_claude_config_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -686,7 +848,11 @@ fn rate5h_bar_tip_red_when_over_at_rounding_boundary() {
 #[test]
 fn version_flag_prints_and_exits() {
     let exe = env!("CARGO_BIN_EXE_cc-statusline");
-    let out = Command::new(exe).arg("-V").output().unwrap();
+    let out = Command::new(exe)
+        .env("CLAUDE_CONFIG_DIR", empty_claude_config_dir())
+        .arg("-V")
+        .output()
+        .unwrap();
     assert!(out.status.success());
     let s = String::from_utf8(out.stdout).unwrap();
     assert!(s.starts_with("cc-statusline "), "got: {}", s);
@@ -703,6 +869,7 @@ fn run_color(format_lines: &[&str], stdin_json: &str) -> String {
     let mut cmd = Command::new(exe);
     cmd.env_remove("NO_COLOR")
         .env("NOW", "0")
+        .env("CLAUDE_CONFIG_DIR", empty_claude_config_dir())
         .env_remove("CC_VIM_MODE")
         .env_remove("CC_STATUSLINE_COMPACT_WINDOW")
         .env_remove("CLAUDE_CODE_AUTO_COMPACT_WINDOW")

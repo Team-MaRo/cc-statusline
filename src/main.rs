@@ -1,4 +1,5 @@
 mod bar;
+mod claude_settings;
 mod color;
 mod compact_window;
 mod context;
@@ -66,14 +67,17 @@ FLAGS
                  (also: CC_STATUSLINE_STATE_TTL_SECONDS env, in seconds)
   --compact-window <N>
                  Claude Code's auto-compact window, for the usable-budget
-                 tokens (%cuu %cpu %cubu %ctpu). Match your /autocompact
-                 setting, e.g. 400k or 1M; clamped to the context window.
-                 Default: 400k on 1M windows (Claude Code's auto
-                 setting since 2.1.334) unless the conversation was
-                 resumed past it, else the full window. Below 100k is
-                 ignored.
-                 (also: CC_STATUSLINE_COMPACT_WINDOW, then Claude Code's own
-                 CLAUDE_CODE_AUTO_COMPACT_WINDOW env)
+                 tokens (%cuu %cpu %cubu %ctpu), e.g. 400k or 1M; clamped
+                 to the context window. Below 100k is ignored.
+                 First found wins: this flag, CC_STATUSLINE_COMPACT_WINDOW,
+                 CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the autoCompactWindow
+                 that /autocompact saved in Claude Code's settings files
+                 (per model, then for every model; .claude/settings.local.json,
+                 .claude/settings.json in the project, then
+                 ~/.claude/settings.json or $CLAUDE_CONFIG_DIR/settings.json),
+                 then the default: 400k on 1M windows (Claude Code's auto setting
+                 since 2.1.334) unless the conversation was resumed past
+                 it, else the full window.
   --debug        dump stdin JSON to stderr before rendering
   --passthrough  write stdin JSON unchanged to stdout; still updates the
                  MCP state file. Use to chain another statusline tool:
@@ -277,7 +281,8 @@ fn main() {
             .ok()
             .and_then(|s| s.parse().ok())
     });
-    let compact_window = compact_window::resolve(args.compact_window);
+    let compact_window = compact_window::resolve(args.compact_window)
+        .or_else(|| claude_settings::auto_compact_window(&input));
     state::record(&input, now, prune, compact_window);
 
     if args.passthrough {

@@ -35,7 +35,7 @@ Trying a build in Claude Code: [docs/architecture.md, chapter 7](docs/architectu
 ## Conventions
 
 - **Documentation** follows [0001](docs/adr/0001-documentation-arc42-and-madr.md): a decision that meets the test in [docs/adr/README.md](docs/adr/README.md) gets a record; a value lives only in the file that applies it, and prose links that file. A change to the structure updates [docs/architecture.md](docs/architecture.md) in the same change.
-- **Tests** drive the built binary ([0005](docs/adr/0005-end-to-end-tests.md)): keep JSON fixtures in `tests/render.rs` when adding tokens. State tests pin `TZ=UTC` and use a temp `XDG_CACHE_HOME`. Test helpers clear `CC_STATUSLINE_COMPACT_WINDOW` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, so a value set in the shell running `cargo test` can't change results; a new helper does the same.
+- **Tests** drive the built binary ([0005](docs/adr/0005-end-to-end-tests.md)): keep JSON fixtures in `tests/render.rs` when adding tokens. State tests pin `TZ=UTC` and use a temp `XDG_CACHE_HOME`. Test helpers clear `CC_STATUSLINE_COMPACT_WINDOW` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and point `CLAUDE_CONFIG_DIR` at an empty directory, so a value set in the shell running `cargo test` or in the developer's Claude Code settings can't change results; a new helper does the same.
 - **Token names**: every token gets a short and a long alias; help text and README show both.
 - **GitHub Actions**: use `${{ github.token }}`, not `${{ secrets.GITHUB_TOKEN }}`. The cross-repo PAT is the org secret `GH_PAT`; pass it to `gh` as `GH_TOKEN: ${{ secrets.GH_PAT }}` and guard steps that need it with `if: ${{ env.GH_TOKEN != '' }}`. `secrets.GH_TOKEN` does not exist and resolves empty, silently skipping the step.
 

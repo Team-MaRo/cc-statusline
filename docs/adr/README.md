@@ -101,6 +101,7 @@ Chosen option: "...", because ...
 - [0012](0012-peak-hours-filtered-tz-database.md) Peak hours across daylight saving: chrono-tz with the timezone database filtered to one zone
 - [0013](0013-mcp-server-in-the-binary.md) Context and rate limits for Claude itself: a read-only MCP server in the same binary
 - [0014](0014-passthrough-for-other-renderers.md) Using another statusline renderer: --passthrough keeps recording state
+- [0020](0020-compact-window-from-claude-code-settings.md) A per-model `/autocompact` window: read it from Claude Code's settings files
 
 **Build and delivery**
 

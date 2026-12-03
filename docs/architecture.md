@@ -22,6 +22,8 @@ goals are in chapter 10.
   ([0004](adr/0004-tolerant-input.md)).
 - The input does not carry everything shown: no cumulative token count, no auto-compact window
   ([0006](adr/0006-persisted-session-state.md), [0010](adr/0010-auto-compact-window-400k.md)).
+  The window `/autocompact` saved is read from Claude Code's settings files instead
+  ([0020](adr/0020-compact-window-from-claude-code-settings.md)).
 - One binary for macOS, Linux and Windows, without a runtime
   ([0002](adr/0002-rust-binary.md), [0019](adr/0019-windows-msvc-only.md)).
 - A public repository: no secrets, no private details.
@@ -32,6 +34,7 @@ goals are in chapter 10.
 |---|---|---|
 | Claude Code | Runs the statusline command with JSON on stdin; runs `cc-statusline mcp` as an MCP server | [0004](adr/0004-tolerant-input.md), [0013](adr/0013-mcp-server-in-the-binary.md) |
 | git | Branch and diff counts for `%branch` / `%diff`, read by running `git` in the input's `cwd` | [`src/git.rs`](../src/git.rs) |
+| Claude Code's settings files | The auto-compact window `/autocompact` saved, read from the project's `.claude/` and the user's config directory | [0020](adr/0020-compact-window-from-claude-code-settings.md) |
 | The user's cache directory | `$XDG_CACHE_HOME/cc-statusline/sessions.json`, the persisted state | [0006](adr/0006-persisted-session-state.md) |
 | GitHub Releases | Prebuilt binaries per platform | [0016](adr/0016-versionless-release-binaries-homebrew-tap.md) |
 | Homebrew tap | Formula installing the prebuilt binary, bumped on each release | [0016](adr/0016-versionless-release-binaries-homebrew-tap.md) |
@@ -75,6 +78,9 @@ Binary entry: [`src/main.rs`](../src/main.rs).
 - [`compact_window.rs`](../src/compact_window.rs) - parses `400k` / `1M` and resolves the
   configured auto-compact window: `--compact-window`, else `CC_STATUSLINE_COMPACT_WINDOW`, else
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW`.
+- [`claude_settings.rs`](../src/claude_settings.rs) - the auto-compact window `/autocompact`
+  saved in Claude Code's settings files, for the input's model; used when `compact_window.rs`
+  finds none ([0020](adr/0020-compact-window-from-claude-code-settings.md)).
 - [`state.rs`](../src/state.rs) - the state file: per-session token and cost segments, the lowest
   usage since the last compaction, the configured compact window, the per-day cost ledger, opt-in
   pruning ([0006](adr/0006-persisted-session-state.md)).
@@ -101,8 +107,11 @@ Working rules for changing any of it: [AGENTS.md](../AGENTS.md).
    `NO_COLOR` mirror their flags.
 2. stdin is read into `input::Input`; missing or invalid JSON gives empty input, and tokens render
    empty.
-3. `state::record` folds the run into the state file: token and cost segments, the lowest usage
-   of the current segment, the configured compact window, the day's cost.
+3. The configured compact window is resolved: flag and environment variables
+   (`compact_window::resolve`), else Claude Code's settings files
+   (`claude_settings::auto_compact_window`). `state::record` folds the run into the state file:
+   token and cost segments, the lowest usage of the current segment, the configured compact
+   window, the day's cost.
 4. With `--passthrough`, stdin is written back unchanged and the run ends
    ([0014](adr/0014-passthrough-for-other-renderers.md)).
 5. `tokens::Context` pre-computes the rate-limit parts for the 5-hour and 7-day windows, git branch
@@ -151,7 +160,8 @@ Windows builds: [README.md, "Windows build notes"](../README.md#windows-build-no
 - **State**: one JSON file for all sessions, written only when something changed
   ([0006](adr/0006-persisted-session-state.md)).
 - **Settings come from the input**: values such as the effort level are read from Claude Code's
-  JSON, not from Claude Code's settings files.
+  JSON, not from Claude Code's settings files. The one exception is the auto-compact window, which
+  the input does not carry ([0020](adr/0020-compact-window-from-claude-code-settings.md)).
 
 ## 9. Architecture decisions
 
@@ -175,7 +185,9 @@ Windows builds: [README.md, "Windows build notes"](../README.md#windows-build-no
 | Risk | Record |
 |---|---|
 | Claude Code changes its statusline JSON; a renamed field renders empty until the structs follow | [0004](adr/0004-tolerant-input.md) |
-| The auto-compact window is inferred, not read; a system prompt over ~180k or a scheduled session needs `--compact-window` | [0010](adr/0010-auto-compact-window-400k.md) |
+| Without a saved `/autocompact` window, the auto-compact window is inferred; a system prompt over ~180k or a scheduled session needs `--compact-window` | [0010](adr/0010-auto-compact-window-400k.md) |
+| Claude Code renames or moves `autoCompactWindow` in its settings; the window falls back to the default without a warning | [0020](adr/0020-compact-window-from-claude-code-settings.md) |
+| Managed settings, `--settings` and Claude Code's `--autocompact` flag are not read, nor model aliases or provider IDs as settings keys; those setups need `--compact-window` | [0020](adr/0020-compact-window-from-claude-code-settings.md) |
 | The 33k reserve is fitted to observations on 1M windows; 200k is assumed | [0009](adr/0009-usable-context-33k-reserve.md) |
 | The MCP server's numbers are as old as the last statusline render | [0013](adr/0013-mcp-server-in-the-binary.md) |
 | On macOS, a binary copied over another without re-signing is killed on start | chapter 7 |
