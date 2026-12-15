@@ -47,18 +47,22 @@ and musl for amd64 and arm64 through cross-rs, macOS amd64 and arm64, Windows am
 
 A last job dispatches a `cc-statusline-release` event to the tap repository
 [Team-MaRo/homebrew-tap](https://github.com/Team-MaRo/homebrew-tap), whose own workflow updates the
-prebuilt-binary formula. It authenticates with the `GH_PAT` secret and is skipped when the secret
-is not set.
+package there. It authenticates with the `GH_PAT` secret and is skipped when the secret is not set.
+
+The package was a formula until 2026-12-15 and is a cask since. Homebrew treats a formula without a
+bottle as a source build and asks for a C compiler, so the install failed on Linux systems without
+one, such as SteamOS ([homebrew-tap#7](https://github.com/Team-MaRo/homebrew-tap/issues/7)).
 
 ### Consequences
 
 - Good, because install is one `curl` or `brew install Team-MaRo/tap/cc-statusline`.
 - Good, because the musl builds are static and run on any distribution (README).
-- Good, because Homebrew installs avoid the quarantine prompt a browser download gets.
+- Good, because Homebrew installs avoid the quarantine prompt a browser download gets. Homebrew
+  quarantines casks, so the cask removes the flag itself.
 - Bad, because a link to `latest` cannot pin a version; pinning needs the tag in the URL.
 - Bad, because verifying a download means looking up the digest on GitHub, not next to the file.
 - Bad, because browser-downloaded macOS binaries are quarantined and need `xattr -d` once.
-- Bad, because the formula and its bump workflow live in another repository, reached through a
+- Bad, because the cask and its bump workflow live in another repository, reached through a
   personal access token.
 
 ## Pros and Cons of the Options

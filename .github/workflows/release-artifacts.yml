@@ -102,7 +102,7 @@ jobs:
             "${{ matrix.asset }}" \
             --clobber --repo "${{ github.repository }}"
 
-  # Tell the Homebrew tap to refresh its formula once all binaries are uploaded.
+  # Tell the Homebrew tap to refresh its cask once all binaries are uploaded.
   # No-op unless the GH_PAT secret (a PAT with repo scope on Team-MaRo/homebrew-tap)
   # is set; the tap's bump-cc-statusline.yml reads client_payload.version.
   notify-homebrew-tap:

@@ -37,7 +37,7 @@ goals are in chapter 10.
 | Claude Code's settings files | The auto-compact window `/autocompact` saved, read from the project's `.claude/` and the user's config directory | [0020](adr/0020-compact-window-from-claude-code-settings.md) |
 | The user's cache directory | `$XDG_CACHE_HOME/cc-statusline/sessions.json`, the persisted state | [0006](adr/0006-persisted-session-state.md) |
 | GitHub Releases | Prebuilt binaries per platform | [0016](adr/0016-versionless-release-binaries-homebrew-tap.md) |
-| Homebrew tap | Formula installing the prebuilt binary, bumped on each release | [0016](adr/0016-versionless-release-binaries-homebrew-tap.md) |
+| Homebrew tap | Cask installing the prebuilt binary, bumped on each release | [0016](adr/0016-versionless-release-binaries-homebrew-tap.md) |
 | Nix, Docker Hub | Flake package and OCI image | [0017](adr/0017-nix-flake-only-packaging.md) |
 | Dependabot | Dependency updates, auto-merged within limits | [0018](adr/0018-dependabot-grouped-auto-merge.md) |
 
