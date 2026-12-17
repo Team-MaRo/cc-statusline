@@ -26,7 +26,7 @@ permissions:
 jobs:
   setup:
     name: Resolve active architectures
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.gen.outputs.matrix }}
       arch_list: ${{ steps.gen.outputs.arch_list }}
@@ -39,9 +39,9 @@ jobs:
           set -euo pipefail
           META=$(cat <<'EOF'
           {
-            "amd64":   {"runner": "ubuntu-24.04",     "timeout": 60,  "nix_system": "x86_64-linux",  "emulate": false},
-            "arm64":   {"runner": "ubuntu-24.04-arm", "timeout": 60,  "nix_system": "aarch64-linux", "emulate": false},
-            "riscv64": {"runner": "ubuntu-24.04",     "timeout": 240, "nix_system": "riscv64-linux", "emulate": true}
+            "amd64":   {"runner": "ubuntu-latest",     "timeout": 60,  "nix_system": "x86_64-linux",  "emulate": false},
+            "arm64":   {"runner": "ubuntu-26.04-arm", "timeout": 60,  "nix_system": "aarch64-linux", "emulate": false},
+            "riscv64": {"runner": "ubuntu-latest",     "timeout": 240, "nix_system": "riscv64-linux", "emulate": true}
           }
           EOF
           )
@@ -157,7 +157,7 @@ jobs:
   manifest:
     name: Publish multi-arch manifest list
     needs: [setup, build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     if: github.event_name != 'pull_request'
 
     services:
@@ -334,7 +334,7 @@ jobs:
     # `needs.manifest.outputs.tags` is empty when the manifest job's early-return
     # guard fired (no tags → nothing published → nothing to attest).
     if: github.event_name != 'pull_request' && needs.manifest.outputs.tags != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
