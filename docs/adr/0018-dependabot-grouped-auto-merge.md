@@ -38,8 +38,9 @@ patch are the auto-merge boundary: not recorded.
   request. The cargo group takes only minor and patch updates, so a major crate update comes as
   its own pull request.
 - [`.github/workflows/dependabot-automerge.yml`](../../.github/workflows/dependabot-automerge.yml)
-  acts only on Dependabot's pull requests whose update type is semver minor or patch. It approves
-  with the `GH_PAT` secret and enables auto-merge with the workflow's own token.
+  calls the organization's shared workflow, which acts only on Dependabot's pull requests whose
+  update type is semver minor or patch. It approves
+  and enables auto-merge with the `GH_PAT` secret.
 - The approval comes from a bot user in the `@Team-MaRo/CI` team, which
   [`.github/CODEOWNERS`](../../.github/CODEOWNERS) lists as a co-owner of the files Dependabot
   changes, "so the bot's auto-approval satisfies the code-owner requirement" (comment there).
@@ -59,7 +60,7 @@ patch are the auto-merge boundary: not recorded.
 ### Confirmation
 
 [`.github/workflows/dependabot-validate.yml`](../../.github/workflows/dependabot-validate.yml)
-validates `dependabot.yml` on every change to it and comments the result on the pull request.
+validates `dependabot.yml` on every change to it and writes the result to the job summary.
 
 ## Pros and Cons of the Options
 
@@ -70,6 +71,6 @@ validates `dependabot.yml` on every change to it and comments the result on the 
 
 ## More Information
 
-- Dependabot groups: https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file#groups
+- Dependabot groups: https://docs.github.com/code-security/reference/supply-chain-security/dependabot-options-reference#groups
 - `dependabot/fetch-metadata` provides the update type the workflow checks:
   https://github.com/dependabot/fetch-metadata
