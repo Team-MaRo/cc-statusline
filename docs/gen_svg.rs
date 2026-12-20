@@ -77,10 +77,19 @@ fn binary_path() -> PathBuf {
     p
 }
 
+fn empty_claude_config_dir() -> PathBuf {
+    let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    p.push("target");
+    p.push("gen_svg-claude-config");
+    fs::create_dir_all(&p).expect("create empty Claude config dir");
+    p
+}
+
 fn run_binary(scenario: &Scenario) -> String {
     let exe = binary_path();
     let mut cmd = Command::new(exe);
     cmd.env("NOW", scenario.now.to_string())
+        .env("CLAUDE_CONFIG_DIR", empty_claude_config_dir())
         .env_remove("NO_COLOR")
         .env_remove("CC_VIM_MODE")
         .env_remove("CC_STATUSLINE_COMPACT_WINDOW")

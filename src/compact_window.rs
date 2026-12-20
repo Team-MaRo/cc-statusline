@@ -4,7 +4,7 @@ const ENV_VARS: [&str; 2] = [
 ];
 
 // Claude Code's own minimum for the auto-compact window.
-const MIN_WINDOW_TOKENS: f64 = 100_000.0;
+pub const MIN_WINDOW_TOKENS: u64 = 100_000;
 
 /// Token count with an optional `k`/`M` suffix, e.g. `400k`, `1M`, `1.5M`, `400000`.
 /// Values below Claude Code's minimum are rejected.
@@ -17,7 +17,7 @@ pub fn parse(s: &str) -> Option<u64> {
     };
     let n: f64 = num.trim().parse().ok()?;
     let tokens = (n * mult).round();
-    (tokens.is_finite() && tokens >= MIN_WINDOW_TOKENS).then_some(tokens as u64)
+    (tokens.is_finite() && tokens >= MIN_WINDOW_TOKENS as f64).then_some(tokens as u64)
 }
 
 /// The flag value, else the first parsable env var.
