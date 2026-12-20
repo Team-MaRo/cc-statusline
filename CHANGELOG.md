@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0](https://github.com/Team-MaRo/cc-statusline/compare/0.3.0...0.4.0) (2026-12-20)
+
+
+### ✨ Features
+
+* read the auto-compact window from Claude Code's settings ([c6abb4b](https://github.com/Team-MaRo/cc-statusline/commit/c6abb4b7b6dea8b22a45e504fdc2568e02daa886))
+
+
+### 📚 Documentation
+
+* describe the homebrew package as a cask ([a5d2de7](https://github.com/Team-MaRo/cc-statusline/commit/a5d2de7409cbd9be8e2a8914f7ab3f2215a70121))
+
 ## [0.3.0](https://github.com/Team-MaRo/cc-statusline/compare/0.2.0...0.3.0) (2026-12-03)
 
 
