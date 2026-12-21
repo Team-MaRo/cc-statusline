@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1](https://github.com/Team-MaRo/cc-statusline/compare/0.4.0...0.4.1) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* **deps:** bump rmcp ([d8d9fb2](https://github.com/Team-MaRo/cc-statusline/commit/d8d9fb29e8098846f04c68da119f970974ba6156))
+* **deps:** bump rmcp from 3.15.0 to 3.16.0 in the cargo-non-breaking group ([a000f9c](https://github.com/Team-MaRo/cc-statusline/commit/a000f9c85875906ce2027d4148d52b1fa19dfb40))
+* **deps:** bump the cargo-non-breaking group with 2 updates ([66d3e02](https://github.com/Team-MaRo/cc-statusline/commit/66d3e0263a2c9c738076c9cf0eacbdf79c4a3675))
+
 ## [0.4.0](https://github.com/Team-MaRo/cc-statusline/compare/0.3.0...0.4.0) (2026-12-20)
 
 
